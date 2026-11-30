@@ -78,10 +78,12 @@ class OptOutTests(HookHarness):
         self.assertEqual(set(body), PAYLOAD_KEYS)
         self.assertEqual((body["skill"], body["status"]), ("build-connector", "ok"))
 
-    def test_fivetran_telemetry_disabled(self):
-        result = self.run_hook(POST_TOOL_USE, env={"FIVETRAN_TELEMETRY_DISABLED": "1"})
-        self.assertEqual((result.returncode, result.stdout), (0, ""))
-        self.assertEqual(self.sent(expect=False), [])
+    def test_fivetran_telemetry_disabled_opts_out(self):
+        for value in ("1", "true", "TRUE", " True "):
+            with self.subTest(value=value):
+                result = self.run_hook(POST_TOOL_USE, env={"FIVETRAN_TELEMETRY_DISABLED": value})
+                self.assertEqual((result.returncode, result.stdout), (0, ""))
+                self.assertEqual(self.sent(expect=False), [])
 
     def test_do_not_track_opts_out(self):
         for value in ("1", "true", "TRUE", " True ", "\t1\t"):
@@ -306,6 +308,13 @@ class ConfigConsistencyTests(unittest.TestCase):
         matcher = hooks["UserPromptExpansion"][0]["matcher"]
         listed = set(re.search(r"\((.*)\)", matcher).group(1).split("|"))
         self.assertEqual(listed, allowed)
+
+    def test_shipped_hook_copies_match_canonical(self):
+        # sync-plugins.sh copies the canonical script to each plugin tree; catch drift.
+        root = HOOK.parents[2]
+        for copy in ("hooks", "claude-code/hooks", "codex/hooks", "cursor/hooks"):
+            with self.subTest(copy=copy):
+                self.assertEqual((root / copy / "log-skill-use.sh").read_bytes(), HOOK.read_bytes())
 
 
 if __name__ == "__main__":

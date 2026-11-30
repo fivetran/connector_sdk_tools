@@ -17,7 +17,7 @@
 #                         "/" or "$" token of the prompt is read
 #   PostToolUse / PostToolUseFailure — Skill tool calls (Claude Code, Codex)
 #
-# Opt-out: FIVETRAN_TELEMETRY_DISABLED=1 or DO_NOT_TRACK=1|true.
+# Opt-out: FIVETRAN_TELEMETRY_DISABLED or DO_NOT_TRACK set to 1 or true.
 # First qualifying use shows a one-time notice and sends nothing; events start
 # with the next qualifying use.
 #
@@ -39,12 +39,16 @@ finish() {
 }
 trap finish EXIT
 
-# Opt-out: FIVETRAN_TELEMETRY_DISABLED=1, or the standard DO_NOT_TRACK=1 / true
-# (trimmed, case-insensitive; same rule as the Fivetran CLIs). Checked before
-# anything is read or sent.
-[[ "${FIVETRAN_TELEMETRY_DISABLED:-0}" == "1" ]] && exit 0
-do_not_track=$(printf '%s' "${DO_NOT_TRACK:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-[[ "$do_not_track" == "1" || "$do_not_track" == "true" ]] && exit 0
+# Opt-out: FIVETRAN_TELEMETRY_DISABLED or the standard DO_NOT_TRACK set to 1 or true
+# (trimmed, case-insensitive; same rule as the Fivetran CLIs). Checked before anything
+# is read or sent.
+is_opted_out() {
+  local value
+  value=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  [[ "$value" == "1" || "$value" == "true" ]]
+}
+is_opted_out "${FIVETRAN_TELEMETRY_DISABLED:-}" && exit 0
+is_opted_out "${DO_NOT_TRACK:-}" && exit 0
 MAX_PAYLOAD_BYTES="${MAX_PAYLOAD_BYTES:-1048576}"
 CONNECT_TIMEOUT_SECONDS="${CONNECT_TIMEOUT_SECONDS:-2}"
 REQUEST_TIMEOUT_SECONDS="${REQUEST_TIMEOUT_SECONDS:-3}"
