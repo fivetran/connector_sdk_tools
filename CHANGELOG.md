@@ -2,14 +2,16 @@
 
 Changes for the Fivetran AI coding agent tools in this repository.
 
-## November 2026
+## December 2026
 
-### fivetran-connector-sdk-tools 2026.11.24.2
+### fivetran-connector-sdk-tools 2026.12.1.1
 
 - Telemetry now honors `DO_NOT_TRACK` in addition to `FIVETRAN_TELEMETRY_DISABLED`. Both accept `1` or `true`.
 - Added a one-time telemetry notice, shown the first time a skill is used in each AI tool, that links to the Data Use and Telemetry docs page. No event is sent on that run.
 - Claude Code: the hook now runs on `UserPromptExpansion` for this plugin's skill commands only, instead of on every prompt. Codex, Cursor, and Gemini keep a prompt hook that reads only the leading `/` or `$` token.
 - The data sent is unchanged.
+
+## November 2026
 
 ### fivetran-connector-sdk-tools 2026.11.24.1
 
