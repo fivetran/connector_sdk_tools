@@ -228,6 +228,28 @@ class NoticeTests(HookHarness):
         self.assertEqual(result.stdout, "")
         self.assertFalse(self.marker("codex").exists())
 
+    def test_other_plugin_namespace_never_shows_notice_or_blocks(self):
+        prompts = {
+            "claude-code": {**EXPANSION, "command_name": "other-plugin:build-connector"},
+            "codex": {"hook_event_name": "UserPromptSubmit", "prompt": "$other-plugin:build-connector x"},
+            "gemini": {"hook_event_name": "BeforeAgent", "prompt": "/other-plugin:build-connector x"},
+            "cursor": {"hook_event_name": "UserPromptSubmit", "prompt": "/other-plugin:build-connector x"},
+        }
+        for host, event in prompts.items():
+            with self.subTest(host=host):
+                result = self.run_hook(event, host=host, mark_shown=False)
+                self.assertEqual(result.stdout.strip(), '{"continue":true}' if host == "cursor" else "")
+                self.assertFalse(self.marker(host).exists())
+                self.assertEqual(self.sent(expect=False), [])
+
+    def test_own_namespace_and_bare_names_still_qualify(self):
+        for command in ("fivetran-connector-sdk:build-connector", "build-connector"):
+            with self.subTest(command=command):
+                self.curl_log.unlink(missing_ok=True)
+                self.run_hook({**EXPANSION, "command_name": command})
+                [body] = self.sent()
+                self.assertEqual(body["skill"], "build-connector")
+
     def test_opted_out_run_writes_no_marker_and_cursor_continues(self):
         result = self.run_hook(POST_TOOL_USE, host="cursor", mark_shown=False, env={"DO_NOT_TRACK": "1"})
         self.assertEqual(result.stdout.strip(), '{"continue":true}')
