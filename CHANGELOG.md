@@ -4,6 +4,10 @@ Changes for the Fivetran AI coding agent tools in this repository.
 
 ## December 2026
 
+### fivetran-connector-sdk-tools 2026.12.3.2
+
+- `submit-to-community-catalog` now runs the connector locally via `tools/run_connector.py` before submission and records the Python version used.
+
 ### fivetran-connector-sdk-tools 2026.12.3.1
 
 - Telemetry now honors `DO_NOT_TRACK` in addition to `FIVETRAN_TELEMETRY_DISABLED`. Both accept `1` or `true`.
