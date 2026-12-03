@@ -1,6 +1,6 @@
 ---
 name: submit-to-community-catalog
-description: Prepare a Community Connector or Fivetran Connector SDK example for a first pull request by applying the target repository's GitHub review instructions, sanitizing configuration.json, and running Black and Flake8.
+description: Prepare a Community Connector or Fivetran Connector SDK example for a first pull request by applying the target repository's GitHub review instructions, sanitizing configuration.json, validating a runnable example, recording the Python version, and running Black and Flake8.
 argument-hint: "Connector directory name or path (e.g., 'github_connector' or './github_connector')"
 ---
 
@@ -31,6 +31,32 @@ Use this skill immediately before a contributor opens their first Connector SDK 
 Before making any edits, including non-behavioral compliance edits such as comments, README formatting, placeholders, or Black formatting, ask the contributor whether they want to run the host's `evaluate-connector` skill to identify performance bottlenecks and other quality improvements.
 
 If they agree, invoke the evaluation skill and apply only changes the contributor authorizes. Then continue with this submission skill's review-and-fix workflow on the evaluated connector. If they decline, continue directly with the review-and-fix workflow.
+
+## Validate the connector and record versions
+
+Run this section before the review-and-fix workflow. Static checks do not need credentials.
+
+1. Use the connector's `.venv` if it exists. Otherwise, ask before creating one or installing packages. With approval, create it with `uv venv .venv`, or `python3 -m venv .venv` if `uv` is unavailable. Then install the connector's dependencies plus `fivetran_connector_sdk` from the manifest the runtime actually uses: `pyproject.toml` when it exists, otherwise `requirements.txt`.
+   - From `requirements.txt`: `uv pip install --python <venv-python> -r requirements.txt fivetran_connector_sdk`, or `<venv-python> -m pip install -r requirements.txt fivetran_connector_sdk` without `uv`.
+   - From `pyproject.toml`: `uv pip install --python <venv-python> -r pyproject.toml fivetran_connector_sdk`. Without `uv`, read `[project].dependencies` and pass each entry as its own argument to `<venv-python> -m pip install`, alongside `fivetran_connector_sdk`. Ignore any competing `requirements.txt`. If the dependencies are declared dynamically, ask how they are resolved instead of assuming there are none.
+   - The SDK installation is local test tooling only: do not add it to `requirements.txt` or `pyproject.toml` dependencies because it is preinstalled by the Connector SDK runtime. If the contributor declines, skip steps 2-4 and the local run, continue with the static review (configuration, README, Black, Flake8).
+2. Select the venv interpreter and use it for every command below: `.venv/bin/python` on macOS/Linux or `.venv\Scripts\python.exe` on Windows. Record its Python version with `<venv-python> --version` and compare it with the supported Python versions in `sdk-reference.md` before running validation; if unsupported, stop and ask the contributor to select a supported interpreter. Never use global Python or a global SDK CLI. Preserve the measured Python version for step 4 and the final report.
+3. **Enter configuration and run the connector.** Follow **Configuration entry** in `sdk-reference.md`: reuse local values, use `fivetran configuration` for missing values, offer a setup form when absent, or fill ordinary JSON values as agreed with the contributor. Do not force custom encryption. Collect missing secrets through the form or the contributor's local editor/terminal; never ask them to paste secrets into chat.
+
+   Once configuration is ready, run:
+   ```bash
+   <venv-python> "<plugin>/tools/run_connector.py" "<connector_dir>" --timeout-seconds 300
+   ```
+   If a required key in `configuration.json` is still missing, ask the contributor to fill it in locally, either directly in the file or with `fivetran configuration`. If they can't or won't, ask whether to skip the local run. If they skip it, do the static review and report the connector as not verified. Never invent a value or use placeholders as test input.
+   Plaintext configuration works without an encryption key. Exit code `0` means the connector ran successfully. If it fails, report whether the issue is code, credentials/configuration, or infrastructure. Do not say the connector ran successfully when the test could not run.
+4. Record the Python version in `pyproject.toml`. If the connector uses `pyproject.toml`, always record it there. If it uses `requirements.txt` instead, follow the bullets below.
+   - If `requirements.txt` exists and `pyproject.toml` does not, ask the contributor: "pyproject.toml takes precedence over requirements.txt when both exist. Keep using requirements.txt, or migrate to pyproject.toml?"
+     * If keeping `requirements.txt`: do NOT create `pyproject.toml`. Skip the remaining `pyproject.toml` bullets and continue to the Review and fix workflow section.
+     * If migrating to `pyproject.toml`: continue with the steps below.
+   - If both files already exist, `pyproject.toml` still controls the runtime dependencies, so "keep requirements.txt" cannot take effect. Explain this to the contributor and get explicit approval before removing, renaming, or changing either file. Do not record a choice until approved.
+   - Set `[tool.package-metadata].python_version` to the tested interpreter's `major.minor` version. It must be a Connector SDK-supported version; otherwise stop and ask. Preserve all other metadata keys.
+   - When creating or updating the file, use a valid `[project]` name/version, include ALL dependencies from `requirements.txt` (or existing dependencies if already using pyproject.toml), and add `[tool.package-metadata]` with `python_version` as a quoted string, for example `python_version = "3.12"`.
+   - Parse it with `<venv-python> -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))"` after editing.
 
 ## Review and fix workflow
 
@@ -132,12 +158,14 @@ Apply the formatter's changes. Fix clear, behavior-preserving Flake8 failures; a
 
 ## Final verification and report
 
-After every edit, repeat applicable configuration, Python-comment, README, Black, and Flake8 checks.
+After every edit, repeat applicable validation, configuration, Python-comment, README, TOML, Black, and Flake8 checks. For connector code changed after the initial debug run, ask the contributor to restore their real local values to `configuration.json` only through their local editor or terminal, run the step 3 command again, and restore safe placeholders immediately afterward. Never read or print the real values. Re-scan the restored placeholder file and the outgoing commits before handoff.
 
 Report:
 
 - files changed and why;
-- checks passed, grouped by configuration, Python, README, Black, and Flake8;
+- versions used, only if validation ran: tested Python;
+- checks passed, grouped by validation (local run), configuration, Python, README, TOML, Black, and Flake8;
+  * For dependency strategy: state which file lists dependencies (requirements.txt or pyproject.toml) and confirm the contributor's choice was applied (e.g., "requirements.txt retained, pyproject.toml not created" or "dependencies migrated to pyproject.toml");
 - warnings or manually reviewed items that need contributor confirmation; and
 - blocking issues left unresolved.
 
