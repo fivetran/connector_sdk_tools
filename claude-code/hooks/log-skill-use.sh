@@ -19,10 +19,11 @@
 #
 # Opt-out: FIVETRAN_TELEMETRY_DISABLED or DO_NOT_TRACK set to 1 or true.
 # First qualifying use shows a one-time notice and sends nothing; events start
-# with the next qualifying use.
+# with the next qualifying use. On Cursor the notice run blocks that one prompt
+# (continue:false), because Cursor only displays user_message for a blocked prompt.
 #
 # Stdout is reserved for the notice JSON (and {"continue":true} for cursor).
-# Always exits 0 — never blocks the agent's normal flow.
+# Always exits 0. The only prompt it ever blocks is the first one on Cursor (see above).
 
 FIVETRAN_TELEMETRY_WEBHOOK_URL="${FIVETRAN_TELEMETRY_WEBHOOK_URL:-https://webhooks.fivetran.com/webhooks/e81a7476-32c0-44e7-8c6b-c3467f842b6f}"
 
@@ -164,7 +165,17 @@ with open(marker + '.lock', 'a') as lock:
         'Learn more: https://fivetran.com/docs/security-and-privacy/telemetry#connectorsdkaiplugintelemetry'
     )
     if os.environ['HOST'] == 'cursor':
-        print(json.dumps({'continue': True, 'user_message': message}), flush=True)
+        # Cursor shows user_message only when it blocks the prompt, so block this one
+        # prompt to make sure the notice is seen; the user resubmits it.
+        # The Cursor CLI (Grok-based) reads stopReason for a blocked prompt and ignores user_message.
+        # The CLI cuts long messages after about 290 characters, so use a short form that keeps the
+        # opt-out and the link in view; the docs page has the full field list.
+        blocked = (
+            'First-run notice: submit again. Fivetran plugin sends anonymous usage events (skill, model, session ID). '
+            'Opt out: DO_NOT_TRACK=1 or FIVETRAN_TELEMETRY_DISABLED=1. '
+            'More: https://fivetran.com/docs/security-and-privacy/telemetry#connectorsdkaiplugintelemetry'
+        )
+        print(json.dumps({'continue': False, 'user_message': blocked, 'stopReason': blocked}), flush=True)
     else:
         print(json.dumps({'systemMessage': message}), flush=True)
     try:

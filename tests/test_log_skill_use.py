@@ -111,7 +111,11 @@ class NoticeTests(HookHarness):
     def notice_text(self, host, stdout):
         out = json.loads(stdout)
         if host == "cursor":
-            self.assertIs(out["continue"], True)
+            self.assertIs(out["continue"], False)
+            # The Cursor CLI displays stopReason; the IDE displays user_message.
+            self.assertEqual(out["stopReason"], out["user_message"])
+            self.assertIn("submit again", out["user_message"])  # shown first, before any cut
+            self.assertLessEqual(len(out["user_message"]), 260)  # the CLI cuts longer messages
             return out["user_message"]
         self.assertEqual(set(out), {"systemMessage"})
         return out["systemMessage"]
