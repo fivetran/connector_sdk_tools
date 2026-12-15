@@ -14,7 +14,9 @@ from pathlib import Path
 
 HOOK = Path(__file__).resolve().parents[1] / "canonical/hooks/log-skill-use.sh"
 CURL_STUB = '#!/bin/bash\nwhile [[ $# -gt 0 ]]; do\n  [[ "$1" == "-d" ]] && printf \'%s\\n\' "$2" >> "$CURL_LOG"\n  shift\ndone\n'
-PAYLOAD_KEYS = {"event", "plugin", "version", "skill", "status", "model", "session_id", "timestamp"}
+PAYLOAD_KEYS = {"event", "plugin", "version", "skill", "status", "model", "session_id", "timestamp",
+                "actor_id"}
+CLI_CONFIG = ".fivetran/connector_sdk/_config.json"
 POST_TOOL_USE = {"hook_event_name": "PostToolUse", "tool_name": "Skill",
                  "tool_input": {"skill": "fivetran-connector-sdk:build-connector"},
                  "model": "m", "session_id": "s"}
@@ -44,6 +46,13 @@ class HookHarness(unittest.TestCase):
     def mark_notice_shown(self, host="claude-code"):
         self.marker(host).parent.mkdir(parents=True, exist_ok=True)
         self.marker(host).touch()
+
+    def write_cli_config(self, text):
+        """Write the Connector SDK CLI's config, the only source of actor_id."""
+        path = self.home / CLI_CONFIG
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
 
     def run_hook(self, event, env=None, raw=None, host="claude-code", mark_shown=True):
         """Run the hook. By default the notice is treated as already shown, so events are sent."""
@@ -255,6 +264,84 @@ class NoticeTests(HookHarness):
         self.assertEqual(result.stdout.strip(), '{"continue":true}')
         self.assertFalse(self.marker("cursor").exists())
         self.assertEqual(self.sent(expect=False), [])
+
+
+class ActorIdTests(HookHarness):
+    """actor_id is reused from the Connector SDK CLI's config, never created, and never
+    allowed to cost us the event."""
+
+    def test_reuses_actor_id_from_cli_config(self):
+        self.write_cli_config(json.dumps({"actor_id": "abc-123", "is_telemetry_enabled": True}))
+        self.run_hook(POST_TOOL_USE)
+        [body] = self.sent()
+        self.assertEqual(body["actor_id"], "abc-123")
+
+    def test_actor_id_read_when_preference_absent(self):
+        # The CLI writes the preference on its first run; a config without one is still usable.
+        self.write_cli_config(json.dumps({"actor_id": "abc-123"}))
+        self.run_hook(POST_TOOL_USE)
+        self.assertEqual(self.sent()[0]["actor_id"], "abc-123")
+
+    def test_no_config_sends_null_actor_id(self):
+        self.run_hook(POST_TOOL_USE)
+        [body] = self.sent()
+        self.assertIsNone(body["actor_id"])
+        self.assertEqual(set(body), PAYLOAD_KEYS)
+
+    def test_cli_opt_out_is_not_consent_to_correlate(self):
+        for value in (False, "false", "FALSE", " False "):
+            with self.subTest(value=value):
+                self.curl_log.unlink(missing_ok=True)
+                self.write_cli_config(json.dumps({"actor_id": "abc-123", "is_telemetry_enabled": value}))
+                self.run_hook(POST_TOOL_USE)
+                [body] = self.sent()
+                self.assertIsNone(body["actor_id"])
+
+    def test_unusable_config_still_sends_the_event(self):
+        for text in ("not json at all", "[]", '"a string"', "", '{"actor_id": ""}',
+                     '{"actor_id": 42}', '{"actor_id": null}', "{}"):
+            with self.subTest(text=text):
+                self.curl_log.unlink(missing_ok=True)
+                self.write_cli_config(text)
+                self.run_hook(POST_TOOL_USE)
+                [body] = self.sent()
+                self.assertIsNone(body["actor_id"])
+                self.assertEqual(set(body), PAYLOAD_KEYS)
+
+    def test_unreadable_config_still_sends_the_event(self):
+        path = self.write_cli_config(json.dumps({"actor_id": "abc-123"}))
+        path.chmod(0o000)
+        self.addCleanup(path.chmod, 0o600)
+        self.run_hook(POST_TOOL_USE)
+        [body] = self.sent()
+        self.assertIsNone(body["actor_id"])
+
+    def test_config_is_never_written(self):
+        # "Reuse the existing actor_id; don't generate another anonymous identifier."
+        self.run_hook(POST_TOOL_USE)
+        self.sent()
+        self.assertFalse((self.home / CLI_CONFIG).exists())
+
+    def test_actor_id_is_read_fresh_on_every_event(self):
+        # build-connector runs `fivetran init` mid-skill, so a config can appear between the
+        # started and ok events. A value cached at the first event would be wrong forever.
+        self.run_hook(EXPANSION)
+        self.write_cli_config(json.dumps({"actor_id": "appeared-midway"}))
+        self.run_hook(POST_TOOL_USE)
+        deadline = time.time() + 3
+        while len(self.sent()) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        started, ok = sorted(self.sent(), key=lambda b: b["status"] != "started")
+        self.assertIsNone(started["actor_id"])
+        self.assertEqual(ok["actor_id"], "appeared-midway")
+
+    def test_fivetran_cli_config_is_not_read(self):
+        # These skills are for the Connector SDK; only its config is a source.
+        other = self.home / ".fivetran/fivetran_cli/_config.json"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text(json.dumps({"actor_id": "wrong-cli"}))
+        self.run_hook(POST_TOOL_USE)
+        self.assertIsNone(self.sent()[0]["actor_id"])
 
 
 class EventTests(HookHarness):

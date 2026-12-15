@@ -4,6 +4,12 @@ Changes for the Fivetran AI coding agent tools in this repository.
 
 ## December 2026
 
+### fivetran-connector-sdk-tools 2026.12.15.1
+
+- Telemetry events now include `actor_id`, the anonymous installation ID that the Fivetran Connector SDK CLI already creates in `~/.fivetran/connector_sdk/_config.json`. It is reused, never generated: when there is no such ID the field is `null`. It lets plugin usage be counted per installation rather than per event, and joined with CLI usage.
+- The ID is not used when that config sets `is_telemetry_enabled` to `false`. Opting out of CLI telemetry is not consent to be correlated here. The plugin's own opt-out (`DO_NOT_TRACK` or `FIVETRAN_TELEMETRY_DISABLED`) is unchanged and still governs whether any event is sent.
+- No account or user identity is collected, no credentials are read, and no network call was added.
+
 ### fivetran-connector-sdk-tools 2026.12.3.1
 
 - Telemetry now honors `DO_NOT_TRACK` in addition to `FIVETRAN_TELEMETRY_DISABLED`. Both accept `1` or `true`.
