@@ -10,14 +10,14 @@ The plugin directory is where this plugin is installed: `~/.gemini/config/plugin
 
 | Skill | When to use |
 |-------|-------------|
-| `/build-connector` | User wants to create a new connector |
-| `/test-connector` | User wants to test an existing connector |
-| `/deploy-connector` | User wants to deploy to Fivetran |
-| `/evaluate-connector` | User wants a code review or quality report |
-| `/submit-to-community-catalog` | User wants to submit a Connector SDK example or connector contribution in a pull request |
-| `/migrate-functions-connector` | User wants to migrate a Fivetran Functions connector to Connector SDK |
-| `/migrate-meltano-connector` | User wants to migrate a Meltano extractor or Singer tap to Connector SDK |
-| `/migrate-airbyte-connector` | User wants to migrate an Airbyte source connector to Connector SDK |
+| `/fivetran-connector-sdk:build-connector` | User wants to create a new connector |
+| `/fivetran-connector-sdk:test-connector` | User wants to test an existing connector |
+| `/fivetran-connector-sdk:deploy-connector` | User wants to deploy to Fivetran |
+| `/fivetran-connector-sdk:evaluate-connector` | User wants a code review or quality report |
+| `/fivetran-connector-sdk:submit-to-community-catalog` | User wants to submit a Connector SDK example or connector contribution in a pull request |
+| `/fivetran-connector-sdk:migrate-functions-connector` | User wants to migrate a Fivetran Functions connector to Connector SDK |
+| `/fivetran-connector-sdk:migrate-meltano-connector` | User wants to migrate a Meltano extractor or Singer tap to Connector SDK |
+| `/fivetran-connector-sdk:migrate-airbyte-connector` | User wants to migrate an Airbyte source connector to Connector SDK |
 
 ## Routing
 

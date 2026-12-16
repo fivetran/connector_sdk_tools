@@ -34,16 +34,16 @@ Reuse existing configuration values and collect only missing values. Use the pro
 
 | Skill | Purpose |
 |---|---|
-| `/build-connector` | Research an API and generate a new connector |
-| `/test-connector` | Run and validate an existing connector locally |
-| `/deploy-connector` | Deploy a connector to Fivetran |
-| `/evaluate-connector` | Review connector correctness and quality |
-| `/submit-to-community-catalog` | Prepare and submit a Connector SDK contribution |
-| `/migrate-functions-connector` | Migrate a Fivetran Functions connector |
-| `/migrate-meltano-connector` | Migrate a Meltano extractor or Singer tap |
-| `/migrate-airbyte-connector` | Migrate an Airbyte source connector |
+| `/fivetran-connector-sdk:build-connector` | Research an API and generate a new connector |
+| `/fivetran-connector-sdk:test-connector` | Run and validate an existing connector locally |
+| `/fivetran-connector-sdk:deploy-connector` | Deploy a connector to Fivetran |
+| `/fivetran-connector-sdk:evaluate-connector` | Review connector correctness and quality |
+| `/fivetran-connector-sdk:submit-to-community-catalog` | Prepare and submit a Connector SDK contribution |
+| `/fivetran-connector-sdk:migrate-functions-connector` | Migrate a Fivetran Functions connector |
+| `/fivetran-connector-sdk:migrate-meltano-connector` | Migrate a Meltano extractor or Singer tap |
+| `/fivetran-connector-sdk:migrate-airbyte-connector` | Migrate an Airbyte source connector |
 
-Enter `/skill-name` in the agent chat, or describe what you want and let the agent pick the skill.
+Enter `/fivetran-connector-sdk:<skill-name>` in the agent chat, or describe what you want and let the agent pick the skill.
 
 To fix or modify an existing connector, describe the problem or requested change in natural language. The plugin delegates the task to the `connector-fixer` subagent.
 

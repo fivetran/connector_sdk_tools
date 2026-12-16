@@ -142,7 +142,7 @@ To install from source in VS Code, follow the [VS Code agent plugin install guid
 
 Once installed, in your connector project directory:
 
-| Command (Claude Code / Gemini CLI / Copilot CLI) | Codex CLI | Cursor / Antigravity skill | Purpose |
+| Command (Claude Code / Gemini CLI / Copilot CLI / Antigravity) | Codex CLI | Cursor skill | Purpose |
 |---|---|---|---|
 | `/fivetran-connector-sdk:build-connector` | `$build_connector` | `/build-connector` | Research an API and generate a new connector |
 | `/fivetran-connector-sdk:test-connector` | `$test_connector` | `/test-connector` | Run and validate an existing connector locally |
