@@ -1,0 +1,33 @@
+name: Plugin checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Generated files are in sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Run sync-plugins.sh and fail on any diff
+        run: |
+          bash scripts/sync-plugins.sh > /dev/null
+          if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            echo "::error::Generated files are out of sync with canonical sources. Run 'bash scripts/sync-plugins.sh' and commit the result."
+            git status --short
+            exit 1
+          fi
+
+  version:
+    name: Plugin version is bumped
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Check version against the base branch
+        run: python3 scripts/check_version.py "origin/${{ github.base_ref }}"
