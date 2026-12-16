@@ -52,10 +52,10 @@ def parse_version(text):
 
 
 def versions_in(value):
-    """Every "version" string anywhere in a JSON document."""
+    """Every "version" value anywhere in a JSON document, whatever its type."""
     if isinstance(value, dict):
         for key, item in value.items():
-            if key == "version" and isinstance(item, str):
+            if key == "version":
                 yield item
             else:
                 yield from versions_in(item)
@@ -77,11 +77,15 @@ def check_consistent(expected):
         if not path.is_file():
             errors.append(f"{name}: listed in sync-plugins.sh but missing")
             continue
-        found = set(versions_in(json.loads(path.read_text())))
+        found = list(versions_in(json.loads(path.read_text())))
         if not found:
             errors.append(f"{name}: no \"version\" field")
-        elif found != {expected}:
-            errors.append(f"{name}: version {', '.join(sorted(found))}, expected {expected}")
+            continue
+        # Every "version" must be this exact string: a null or number in one marketplace
+        # entry must not hide behind a correct value elsewhere in the file.
+        wrong = sorted({json.dumps(v) for v in found if v != expected})
+        if wrong:
+            errors.append(f"{name}: version {', '.join(wrong)}, expected \"{expected}\"")
     return errors
 
 
@@ -90,7 +94,9 @@ def is_shipped(path):
 
 
 def check_bumped(base_ref, head_version):
-    changed = [p for p in git("diff", "--name-only", f"{base_ref}...HEAD").splitlines() if p]
+    # --no-renames lists both sides of a move, so moving a shipped file into an
+    # exempt folder still counts as removing a shipped file.
+    changed = [p for p in git("diff", "--name-only", "--no-renames", f"{base_ref}...HEAD").splitlines() if p]
     shipped = [p for p in changed if is_shipped(p)]
     if not shipped:
         print(f"No shipped plugin files changed against {base_ref}; no bump needed.")

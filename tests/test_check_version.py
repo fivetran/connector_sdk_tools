@@ -100,7 +100,7 @@ class CheckVersionTests(unittest.TestCase):
         self.commit()
         result = self.check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn(f"gemini-extension.json: version {OLD}, expected {NEW}", result.stderr)
+        self.assertIn(f'gemini-extension.json: version "{OLD}", expected "{NEW}"', result.stderr)
 
     def test_marketplace_entry_out_of_step_fails(self):
         name = next(n for n in self.version_files if n.endswith("marketplace.json"))
@@ -110,6 +110,24 @@ class CheckVersionTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1)
         self.assertIn(name, result.stderr)
+
+
+    def test_non_string_marketplace_version_fails(self):
+        name = next(n for n in self.version_files if n.endswith("marketplace.json"))
+        for bad in (None, 2026):
+            with self.subTest(bad=bad):
+                self.write(name, json.dumps({"metadata": {"version": OLD},
+                                             "plugins": [{"name": "p", "version": bad}]}))
+                result = self.check()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{name}: version {json.dumps(bad)}", result.stderr)
+
+    def test_moving_a_shipped_file_into_an_exempt_folder_needs_a_bump(self):
+        self.git("mv", "skills/build-connector/SKILL.md", "scripts/SKILL.md")
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("skills/build-connector/SKILL.md", result.stderr)
 
 
 class RealRepoTests(unittest.TestCase):
