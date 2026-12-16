@@ -71,7 +71,8 @@ class CheckVersionTests(unittest.TestCase):
 
     def test_unshipped_changes_need_no_bump(self):
         for path in ("README.md", "copilot/README.md", "CHANGELOG.md", "tests/test_x.py",
-                     "scripts/helper.sh", ".github/workflows/ci.yml"):
+                     "scripts/helper.sh", ".github/workflows/ci.yml", ".github/copilot-instructions.md",
+                     ".githooks/pre-push"):
             self.write(path, "docs\n")
         self.commit()
         result = self.check()

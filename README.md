@@ -380,11 +380,14 @@ Without `--bump` the manifests are left untouched, which keeps routine syncs and
 - **Generated files are in sync:** runs `sync-plugins.sh` and fails on any diff, the same check as the pre-commit hook.
 - **Plugin version is bumped:** runs `python3 scripts/check_version.py origin/main`. It fails if shipped files changed and `version.json` is not higher than on `main`, or if any manifest's version differs from `version.json`. Run it locally before pushing to catch both.
 
-### Pre-commit hook
+GitHub Actions is currently disabled for this repo by the organization, so these checks don't run yet. Until it's enabled, the pre-push hook catches a missing bump locally, and `.github/copilot-instructions.md` asks Copilot's PR review to flag one. Remove the version-bump section from that file once the CI check is required on `main`.
 
-A hook in `.githooks/pre-commit` runs `sync-plugins.sh` (without `--bump`) and fails the commit if any generated file would change — i.e., if you edited a canonical file but forgot to re-sync.
+### Git hooks
 
-Install once per clone:
+- **`.githooks/pre-commit`** runs `sync-plugins.sh` (without `--bump`) and fails the commit if any generated file would change — i.e., if you edited a canonical file but forgot to re-sync.
+- **`.githooks/pre-push`** runs `scripts/check_version.py origin/main` and stops the push if you changed shipped files without bumping the version. It only checks: it changes no files and doesn't fetch, so run `git fetch` first if `main` has moved.
+
+Install both once per clone:
 
 ```bash
 git config core.hooksPath .githooks

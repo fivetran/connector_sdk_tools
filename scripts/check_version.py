@@ -30,6 +30,7 @@ NOT_SHIPPED = (
     "scripts/*",
     ".githooks/*",
     ".github/workflows/*",
+    ".github/copilot-instructions.md",
     "README.md",
     "*/README.md",
     "CHANGELOG.md",
