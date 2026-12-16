@@ -1,0 +1,11 @@
+{
+  "fivetran-skill-telemetry": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./hooks/log-skill-use.sh ./.antigravity-plugin/plugin.json antigravity",
+        "timeout": 10
+      }
+    ]
+  }
+}

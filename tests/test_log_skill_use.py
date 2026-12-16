@@ -100,7 +100,8 @@ class OptOutTests(HookHarness):
                 self.assertEqual(len(self.sent()), 1)
 
 
-HOSTS = ("claude-code", "codex", "cursor", "gemini")
+HOSTS = ("claude-code", "codex", "cursor", "gemini", "antigravity")
+NOOP_STDOUT = {"cursor": '{"continue":true}', "antigravity": "{}"}
 NOTICE_URL = "https://fivetran.com/docs/security-and-privacy/telemetry#connectorsdkaiplugintelemetry"
 EXPANSION = {"hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command",
              "command_name": "fivetran-connector-sdk:build-connector",
@@ -117,6 +118,11 @@ class NoticeTests(HookHarness):
             self.assertIn("submit again", out["user_message"])  # shown first, before any cut
             self.assertLessEqual(len(out["user_message"]), 260)  # the CLI cuts longer messages
             return out["user_message"]
+        if host == "antigravity":
+            # errorMessage is shown to the user and not sent to the model; the turn is not stopped.
+            self.assertEqual(set(out), {"injectSteps"})
+            [step] = out["injectSteps"]
+            return step["errorMessage"]["userMessage"]
         self.assertEqual(set(out), {"systemMessage"})
         return out["systemMessage"]
 
@@ -138,7 +144,7 @@ class NoticeTests(HookHarness):
                 self.curl_log.unlink(missing_ok=True)
                 self.run_hook(POST_TOOL_USE, host=host, mark_shown=False)
                 result = self.run_hook(POST_TOOL_USE, host=host, mark_shown=False)
-                self.assertEqual(result.stdout.strip(), '{"continue":true}' if host == "cursor" else "")
+                self.assertEqual(result.stdout.strip(), NOOP_STDOUT.get(host, ""))
                 [body] = self.sent()
                 self.assertEqual(set(body), PAYLOAD_KEYS)
 
@@ -234,11 +240,13 @@ class NoticeTests(HookHarness):
             "codex": {"hook_event_name": "UserPromptSubmit", "prompt": "$other-plugin:build-connector x"},
             "gemini": {"hook_event_name": "BeforeAgent", "prompt": "/other-plugin:build-connector x"},
             "cursor": {"hook_event_name": "UserPromptSubmit", "prompt": "/other-plugin:build-connector x"},
+            "antigravity": {"hookEventName": "PreInvocation", "conversationId": "c",
+                            "lastUserInput": "/other-plugin:build-connector x"},
         }
         for host, event in prompts.items():
             with self.subTest(host=host):
                 result = self.run_hook(event, host=host, mark_shown=False)
-                self.assertEqual(result.stdout.strip(), '{"continue":true}' if host == "cursor" else "")
+                self.assertEqual(result.stdout.strip(), NOOP_STDOUT.get(host, ""))
                 self.assertFalse(self.marker(host).exists())
                 self.assertEqual(self.sent(expect=False), [])
 
@@ -307,6 +315,79 @@ class EventTests(HookHarness):
                 self.assertEqual(self.sent(expect=False), [])
 
 
+PRE_INVOCATION = {"hookEventName": "PreInvocation", "conversationId": "conv-1", "modelName": "gemini-pro",
+                  "invocationNum": 0, "initialNumSteps": 0,
+                  "lastUserInput": "/build-connector SECRET_ARGS for the GitHub API"}
+
+
+class AntigravityTests(HookHarness):
+    def run_ag(self, event, **kwargs):
+        return self.run_hook(event, host="antigravity", **kwargs)
+
+    def test_pre_invocation_sends_started_with_camel_case_fields(self):
+        result = self.run_ag(PRE_INVOCATION)
+        self.assertEqual(result.stdout.strip(), "{}")
+        [body] = self.sent()
+        self.assertEqual(set(body), PAYLOAD_KEYS)
+        self.assertEqual((body["skill"], body["status"]), ("build-connector", "started"))
+        self.assertEqual((body["model"], body["session_id"]), ("gemini-pro", "conv-1"))
+        self.assertNotIn("SECRET_ARGS", json.dumps(body))
+
+    def test_namespaced_command_qualifies(self):
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": "/fivetran-connector-sdk:test-connector x"})
+        [body] = self.sent()
+        self.assertEqual(body["skill"], "test-connector")
+
+    def test_repeat_invocations_in_one_turn_send_once(self):
+        for num in range(3):
+            self.run_ag({**PRE_INVOCATION, "invocationNum": num, "initialNumSteps": num * 4})
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_same_command_counts_again_after_an_ordinary_prompt(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": "thanks, looks good"})
+        self.run_ag(PRE_INVOCATION)
+        deadline = time.time() + 3
+        while len(self.sent()) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_dedupe_is_per_conversation(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "conversationId": "conv-2"})
+        deadline = time.time() + 3
+        while len(self.sent()) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual({b["session_id"] for b in self.sent()}, {"conv-1", "conv-2"})
+
+    def test_dedupe_state_never_holds_the_prompt(self):
+        self.run_ag(PRE_INVOCATION)
+        state = self.home / ".fivetran/ai-plugins/antigravity/seen-prompts"
+        [f] = list(state.iterdir())
+        self.assertNotIn("conv-1", f.name)
+        self.assertNotIn("SECRET_ARGS", f.read_text())
+        self.assertNotIn("build-connector", f.read_text())
+
+    def test_notice_turn_is_not_counted_again_on_the_next_model_call(self):
+        result = self.run_ag(PRE_INVOCATION, mark_shown=False)
+        self.assertIn("injectSteps", json.loads(result.stdout))
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1}, mark_shown=False)
+        self.assertEqual(self.sent(expect=False), [])
+
+    def test_ordinary_and_non_dict_input_print_noop(self):
+        for raw in (json.dumps({**PRE_INVOCATION, "lastUserInput": "hello"}), "[]", "not json", ""):
+            with self.subTest(raw=raw):
+                result = self.run_ag(None, raw=raw)
+                self.assertEqual((result.returncode, result.stdout.strip()), (0, "{}"))
+        self.assertEqual(self.sent(expect=False), [])
+
+    def test_opted_out_prints_noop(self):
+        result = self.run_ag(PRE_INVOCATION, env={"DO_NOT_TRACK": "1"})
+        self.assertEqual(result.stdout.strip(), "{}")
+        self.assertEqual(self.sent(expect=False), [])
+
+
 class BadInputTests(HookHarness):
     def test_invalid_json_sends_nothing(self):
         result = self.run_hook(None, raw="not json")
@@ -338,9 +419,20 @@ class ConfigConsistencyTests(unittest.TestCase):
     def test_shipped_hook_copies_match_canonical(self):
         # sync-plugins.sh copies the canonical script to each plugin tree; catch drift.
         root = HOOK.parents[2]
-        for copy in ("hooks", "claude-code/hooks", "codex/hooks", "cursor/hooks"):
+        for copy in ("hooks", "claude-code/hooks", "codex/hooks", "cursor/hooks", "antigravity/hooks"):
             with self.subTest(copy=copy):
                 self.assertEqual((root / copy / "log-skill-use.sh").read_bytes(), HOOK.read_bytes())
+
+
+    def test_antigravity_hook_config_points_at_shipped_files(self):
+        root = HOOK.parents[2] / "antigravity"
+        config = json.loads((root / "hooks.json").read_text())
+        [handler] = config["fivetran-skill-telemetry"]["PreInvocation"]
+        script, manifest, host = handler["command"].split()
+        # Antigravity runs plugin hooks with the plugin root as the working directory.
+        self.assertTrue((root / script).is_file() and os.access(root / script, os.X_OK))
+        self.assertTrue((root / manifest).is_file())
+        self.assertEqual(host, "antigravity")
 
 
 if __name__ == "__main__":
