@@ -113,6 +113,18 @@ class CheckVersionTests(unittest.TestCase):
         self.assertIn(name, result.stderr)
 
 
+    def test_version_outside_the_format_fails(self):
+        # 2026.12.3.2.0 would sort above 2026.12.3.2 as a tuple; it must be rejected instead.
+        for bad in ("2026.12.3.2.0", "2026.012.3.1", "2026.12.03.1", "2026.13.1.1", "2026.12.3.0",
+                    "v2026.12.16.1", "2026.12.16"):
+            with self.subTest(bad=bad):
+                self.write("skills/build-connector/SKILL.md", f"changed for {bad}\n")
+                self.set_version(bad)
+                self.commit()
+                result = self.check()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("isn't YYYY.M.D.N", result.stderr)
+
     def test_non_string_marketplace_version_fails(self):
         name = next(n for n in self.version_files if n.endswith("marketplace.json"))
         for bad in (None, 2026):

@@ -16,6 +16,7 @@ changes. Fix either failure with `bash scripts/sync-plugins.sh --bump`.
 
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -48,8 +49,14 @@ def git(*args):
                           capture_output=True, text=True).stdout
 
 
+# YYYY.M.D.N: UTC date without zero-padding, then a per-day counter from 1.
+VERSION_RE = re.compile(r"(\d{4})\.([1-9]|1[0-2])\.([1-9]|[12]\d|3[01])\.([1-9]\d*)")
+
+
 def parse_version(text):
-    return tuple(int(part) for part in text.split("."))
+    """The version as a comparable tuple, or None if it isn't YYYY.M.D.N."""
+    match = VERSION_RE.fullmatch(text) if isinstance(text, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
 
 
 def versions_in(value):
@@ -107,6 +114,9 @@ def check_bumped(base_ref, head_version):
     except subprocess.CalledProcessError:
         print(f"{base_ref} has no version.json; skipping the bump check.")
         return []
+    if parse_version(base_version) is None:
+        print(f"{base_ref} has version {base_version!r}, which isn't YYYY.M.D.N; skipping the bump check.")
+        return []
     if parse_version(head_version) > parse_version(base_version):
         print(f"Version bumped: {base_version} -> {head_version}.")
         return []
@@ -119,6 +129,12 @@ def check_bumped(base_ref, head_version):
 def main():
     base_ref = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
     head_version = json.loads((REPO_ROOT / "version.json").read_text())["version"]
+    if parse_version(head_version) is None:
+        # Every later check compares against this, so stop here.
+        print(f"ERROR: version.json has version {json.dumps(head_version)}, which isn't YYYY.M.D.N "
+              "(UTC date without zero-padding, then a per-day counter from 1).", file=sys.stderr)
+        print(FIX, file=sys.stderr)
+        return 1
     errors = check_consistent(head_version) + check_bumped(base_ref, head_version)
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
