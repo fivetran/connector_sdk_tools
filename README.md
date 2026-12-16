@@ -1,9 +1,9 @@
-AI-assisted tools for building, testing, and deploying [Fivetran Connector SDK](https://fivetran.com/docs/connector-sdk) connectors. Distributed as a native plugin/extension for Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, and Cursor CLI.
+AI-assisted tools for building, testing, and deploying [Fivetran Connector SDK](https://fivetran.com/docs/connector-sdk) connectors. Distributed as a native plugin/extension for Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Cursor CLI, and Google Antigravity.
 
 ## Prerequisites
 
 - **Python 3.11–3.15**
-- **A supported coding agent** (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, or Cursor CLI — see install options below)
+- **A supported coding agent** (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Cursor CLI, or Google Antigravity — see install options below)
 - **Fivetran Connector SDK** — `pip install fivetran-connector-sdk`
 
 ## Quick Start
@@ -15,7 +15,7 @@ pip install fivetran-connector-sdk
 fivetran init
 ```
 
-`fivetran init` scaffolds a new connector project and offers to configure a coding agent for you. It detects Claude Code, Codex CLI, Gemini CLI, the standalone GitHub Copilot CLI, and Cursor CLI. It runs native plugin installation commands where the agent supports them; because Cursor has no non-interactive plugin installation command, Cursor users complete installation interactively in Cursor CLI. You can also skip agent setup and install a supported plugin manually; see the options below.
+`fivetran init` scaffolds a new connector project and offers to configure a coding agent for you. It detects Claude Code, Codex CLI, Gemini CLI, the standalone GitHub Copilot CLI, and Cursor CLI. It runs native plugin installation commands where the agent supports them; because Cursor has no non-interactive plugin installation command, Cursor users complete installation interactively in Cursor CLI. `fivetran init` does not detect Google Antigravity yet; install that plugin manually. You can also skip agent setup and install a supported plugin manually; see the options below.
 
 ## Install the plugin manually
 
@@ -121,6 +121,17 @@ Then run `agent` and enter `/plugin` to apply the available plugin update.
 
 See [`cursor/README.md`](cursor/README.md) for the available skills and specialized agents.
 
+### Google Antigravity
+
+Clone this repository and install the plugin from its `antigravity/` folder with the `agy` CLI:
+
+```bash
+git clone https://github.com/fivetran/connector_sdk_tools
+agy plugin install ./connector_sdk_tools/antigravity
+```
+
+To update, pull the repository and run the install command again. See [`antigravity/README.md`](antigravity/README.md) for the available skills and specialized agents.
+
 ### GitHub Copilot in IDEs
 
 The plugin assets for GitHub Copilot are included in this repository under [`copilot/`](copilot/), and the plugin can be installed directly from source. However, installing it through the Connector SDK PyPI package or `fivetran init` is **not supported** for IDE-integrated Copilot extensions (VS Code, JetBrains, etc.) as those environments manage plugin installation from within the IDE itself.
@@ -131,7 +142,7 @@ To install from source in VS Code, follow the [VS Code agent plugin install guid
 
 Once installed, in your connector project directory:
 
-| Command (Claude Code / Gemini CLI / Copilot CLI) | Codex CLI | Cursor skill | Purpose |
+| Command (Claude Code / Gemini CLI / Copilot CLI / Antigravity) | Codex CLI | Cursor skill | Purpose |
 |---|---|---|---|
 | `/fivetran-connector-sdk:build-connector` | `$build_connector` | `/build-connector` | Research an API and generate a new connector |
 | `/fivetran-connector-sdk:test-connector` | `$test_connector` | `/test-connector` | Run and validate an existing connector locally |
@@ -304,6 +315,15 @@ cursor/                             Cursor plugin (mostly generated)
   workflows/{validator,generator,fixer}.md
   tools/, sdk-reference.md, feature-index.md
 
+antigravity/                        Google Antigravity plugin (mostly generated)
+  .antigravity-plugin/plugin.json
+  rules/AGENTS.md
+  hooks.json, hooks/log-skill-use.sh
+  agents/connector-{validator,generator,fixer}.md
+  skills/{build,test,deploy,evaluate}-connector/SKILL.md
+  skills/submit-to-community-catalog/SKILL.md
+  tools/, sdk-reference.md, feature-index.md
+
 gemini-extension.json               Gemini CLI extension manifest (root-only requirement)
 GEMINI.md                           Gemini context file
 sdk-reference.md, feature-index.md    Gemini reference copies (generated)
@@ -328,18 +348,19 @@ Only edit files under **`canonical/`** and the agent-specific static integration
 
 | Editing... | Run after | Affects |
 |---|---|---|
-| `canonical/sdk-reference.md` | `bash scripts/sync-plugins.sh` | all five agents |
-| `canonical/feature-index.md` | `bash scripts/sync-plugins.sh` | all five agents |
-| `canonical/workflows/*.md` | `bash scripts/sync-plugins.sh` | Claude agents, Codex workflows, Gemini agents, Copilot agents, Cursor agents and workflows |
-| `canonical/skills/*/SKILL.md` | `bash scripts/sync-plugins.sh` | all five agents |
-| `canonical/tools/*` | `bash scripts/sync-plugins.sh` | all five agents |
-| `canonical/hooks/log-skill-use.sh` | `bash scripts/sync-plugins.sh` | Claude Code, Codex, Gemini, and Cursor |
+| `canonical/sdk-reference.md` | `bash scripts/sync-plugins.sh` | all six agents |
+| `canonical/feature-index.md` | `bash scripts/sync-plugins.sh` | all six agents |
+| `canonical/workflows/*.md` | `bash scripts/sync-plugins.sh` | Claude agents, Codex workflows, Gemini agents, Copilot agents, Cursor agents and workflows, Antigravity agents |
+| `canonical/skills/*/SKILL.md` | `bash scripts/sync-plugins.sh` | all six agents |
+| `canonical/tools/*` | `bash scripts/sync-plugins.sh` | all six agents |
+| `canonical/hooks/log-skill-use.sh` | `bash scripts/sync-plugins.sh` | Claude Code, Codex, Gemini, Cursor, and Antigravity |
 | `README.md` | (no sync needed) | root docs |
 | `GEMINI.md`, `gemini-extension.json`, `commands/*.toml`, `hooks/hooks.json` | (no sync needed) | Gemini only |
 | `claude-code/CLAUDE.md`, `claude-code/README.md`, `claude-code/hooks/hooks.json` | (no sync needed) | Claude Code only |
 | `codex/AGENTS.md`, `codex/README.md`, `codex/.codex-plugin/plugin.json`, `codex/hooks.json` | (no sync needed) | Codex only |
 | `copilot/AGENTS.md`, `copilot/README.md`, `copilot/commands/*.md` | (no sync needed) | Copilot CLI only |
 | `cursor/.cursor-plugin/plugin.json`, `cursor/README.md`, `.cursor-plugin/marketplace.json` | (no sync needed) | Cursor only |
+| `antigravity/.antigravity-plugin/plugin.json`, `antigravity/README.md`, `antigravity/rules/AGENTS.md`, `antigravity/hooks.json` | (no sync needed) | Antigravity only |
 
 Generated files have a `<!-- GENERATED FILE — DO NOT EDIT -->` banner at the top. Edits to them will be overwritten on the next sync.
 
@@ -390,7 +411,7 @@ export DO_NOT_TRACK=1                  # "1" or "true"
 export FIVETRAN_TELEMETRY_DISABLED=1
 ```
 
-**What the hook sees.** In Claude Code, ordinary prompts don't trigger the hook. It runs for this plugin's skill commands and after any `Skill` tool call, and ignores all but this plugin's five skills. Command arguments are never sent. Codex, Cursor, and Gemini have no such event, so their hooks receive every prompt. The script reads only the leading `/` or `$` token and discards the rest.
+**What the hook sees.** In Claude Code, ordinary prompts don't trigger the hook. It runs for this plugin's skill commands and after any `Skill` tool call, and ignores all but this plugin's five skills. Command arguments are never sent. Codex, Cursor, Gemini, and Antigravity have no such event, so their hooks receive every prompt. The script reads only the leading `/` or `$` token and discards the rest. Antigravity's hook can run more than once per prompt, so while a turn is running the plugin keeps a hash of its command under `~/.fivetran/ai-plugins/antigravity/` to count it only once, and deletes it when the turn ends. The prompt itself is never stored.
 
 Changes to the data sent are listed in [CHANGELOG.md](CHANGELOG.md).
 

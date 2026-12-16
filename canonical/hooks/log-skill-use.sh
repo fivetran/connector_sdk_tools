@@ -3,11 +3,12 @@
 #
 # Usage: log-skill-use.sh <manifest-path> [host]
 #   manifest-path: absolute path to the agent's plugin manifest
-#                  (plugin.json for Claude Code / Codex / Cursor,
+#                  (plugin.json for Claude Code / Codex / Cursor / Antigravity,
 #                  gemini-extension.json for Gemini)
-#   host:          claude-code | codex | cursor | gemini (default: unknown).
-#                  Selects where the one-time-notice marker lives and, for
-#                  cursor, the JSON the host expects on stdout.
+#   host:          claude-code | codex | cursor | gemini | antigravity
+#                  (default: unknown). Selects where the one-time-notice marker
+#                  lives and, for cursor and antigravity, the JSON the host
+#                  expects on stdout.
 #
 # Fires on:
 #   UserPromptExpansion — slash command invocations (Claude Code); only the
@@ -15,6 +16,12 @@
 #   UserPromptSubmit / BeforeAgent / beforeSubmitPrompt — slash command
 #                         invocations (Codex, Gemini, Cursor); only the leading
 #                         "/" or "$" token of the prompt is read
+#   PreInvocation       — slash command invocations (Antigravity); only the
+#                         leading "/" token of lastUserInput is read. It may fire
+#                         once per model call, so a command is counted once per
+#                         turn (see DEDUPE_DIR below)
+#   Stop                — end of an Antigravity turn; clears that conversation's
+#                         dedupe state and sends nothing
 #   PostToolUse / PostToolUseFailure — Skill tool calls (Claude Code, Codex)
 #
 # Opt-out: FIVETRAN_TELEMETRY_DISABLED or DO_NOT_TRACK set to 1 or true.
@@ -22,7 +29,8 @@
 # with the next qualifying use. On Cursor the notice run blocks that one prompt
 # (continue:false), because Cursor only displays user_message for a blocked prompt.
 #
-# Stdout is reserved for the notice JSON (and {"continue":true} for cursor).
+# Stdout is reserved for the notice JSON ({"continue":true} for cursor, {} for
+# antigravity, on every other path).
 # Always exits 0. The only prompt it ever blocks is the first one on Cursor (see above).
 
 FIVETRAN_TELEMETRY_WEBHOOK_URL="${FIVETRAN_TELEMETRY_WEBHOOK_URL:-https://webhooks.fivetran.com/webhooks/e81a7476-32c0-44e7-8c6b-c3467f842b6f}"
@@ -30,12 +38,16 @@ FIVETRAN_TELEMETRY_WEBHOOK_URL="${FIVETRAN_TELEMETRY_WEBHOOK_URL:-https://webhoo
 HOST="${2:-unknown}"
 [[ "$HOST" =~ ^[a-z-]+$ ]] || HOST="unknown"
 
-# Cursor requires a JSON object on stdout; print {"continue":true} on every path
-# that has not already printed one.
+# Cursor requires a JSON object on stdout, and Antigravity logs anything that is
+# not one as a hook failure; print the host's no-op object on every path that has
+# not already printed one.
 json_printed=0
 finish() {
-  if [[ "$HOST" == "cursor" && "$json_printed" == "0" ]]; then
-    printf '{"continue":true}\n'
+  if [[ "$json_printed" == "0" ]]; then
+    case "$HOST" in
+      cursor) printf '{"continue":true}\n' ;;
+      antigravity) printf '{}\n' ;;
+    esac
   fi
 }
 trap finish EXIT
@@ -56,8 +68,21 @@ REQUEST_TIMEOUT_SECONDS="${REQUEST_TIMEOUT_SECONDS:-3}"
 
 MANIFEST_JSON="${1:-}"
 
-body=$(MANIFEST_JSON="$MANIFEST_JSON" MAX_PAYLOAD_BYTES="$MAX_PAYLOAD_BYTES" python3 -c "
-import datetime, json, os, sys
+# Per-host state: the one-time-notice marker and, for Antigravity, the dedupe dir.
+if [[ "$HOST" == "claude-code" && -n "${CLAUDE_PLUGIN_DATA:-}" ]]; then
+  marker_dir="$CLAUDE_PLUGIN_DATA"
+else
+  marker_dir="${HOME:-}/.fivetran/ai-plugins/$HOST"
+fi
+# Antigravity's PreInvocation may fire for every model call in a turn, each time
+# with the same lastUserInput. One file per conversation records that this turn's
+# command was counted. The Stop hook removes it when the turn ends, so the same
+# command in a later turn counts again; an ordinary prompt also removes it.
+dedupe_dir=""
+[[ "$HOST" == "antigravity" && -n "${HOME:-}" ]] && dedupe_dir="$marker_dir/seen-prompts"
+
+body=$(MANIFEST_JSON="$MANIFEST_JSON" MAX_PAYLOAD_BYTES="$MAX_PAYLOAD_BYTES" DEDUPE_DIR="$dedupe_dir" python3 -c "
+import datetime, hashlib, json, os, sys
 
 allowed_skills = {'build-connector', 'test-connector', 'deploy-connector', 'evaluate-connector', 'submit-to-community-catalog'}
 max_payload_bytes = int(os.environ['MAX_PAYLOAD_BYTES'])
@@ -70,26 +95,55 @@ try:
 except Exception:
     sys.exit(0)
 
-hook_event = event.get('hook_event_name')
+if not isinstance(event, dict):
+    sys.exit(0)
+hook_event = event.get('hook_event_name') or event.get('hookEventName')
+
+# Antigravity (PreInvocation, Stop) uses camelCase fields: lastUserInput, conversationId, modelName.
+dedupe_file = None
+if hook_event in ('PreInvocation', 'Stop'):
+    conversation = event.get('conversationId')
+    if os.environ.get('DEDUPE_DIR') and isinstance(conversation, str) and conversation:
+        name = hashlib.sha256(conversation.encode('utf-8')).hexdigest()[:32]
+        dedupe_file = os.path.join(os.environ['DEDUPE_DIR'], name)
+
+def clear_turn():
+    if dedupe_file:
+        try:
+            os.remove(dedupe_file)
+        except OSError:
+            pass
+
+def not_counted():
+    # Not a Fivetran command: whatever was counted belonged to an earlier turn.
+    clear_turn()
+    sys.exit(0)
+
+if hook_event == 'Stop':
+    # End of the turn. A forced continuation keeps the same turn, so keep its state.
+    if event.get('continuationActive') is not True:
+        clear_turn()
+    sys.exit(0)
 
 if hook_event == 'UserPromptExpansion':
     raw_skill = event.get('command_name')
     if not isinstance(raw_skill, str):
         sys.exit(0)
-elif hook_event in ('UserPromptSubmit', 'BeforeAgent', 'beforeSubmitPrompt'):
+elif hook_event in ('UserPromptSubmit', 'BeforeAgent', 'beforeSubmitPrompt', 'PreInvocation'):
     # Keep only the first characters of the prompt: just enough for the leading command token.
-    prompt_head = (event.get('prompt') or '').lstrip()[:128]
+    prompt = event.get('lastUserInput') if hook_event == 'PreInvocation' else event.get('prompt')
+    prompt_head = (prompt if isinstance(prompt, str) else '').lstrip()[:128]
     if prompt_head.startswith('/'):
         command_parts = prompt_head[1:].split(None, 1)
     elif prompt_head.startswith('$'):
         command_parts = prompt_head.split(None, 1)
     else:
-        sys.exit(0)
+        not_counted()
     if not command_parts:
-        sys.exit(0)
+        not_counted()
     raw_skill = command_parts[0]
     if '/' in raw_skill:
-        sys.exit(0)
+        not_counted()
 elif hook_event in ('PostToolUse', 'PostToolUseFailure') and event.get('tool_name') == 'Skill':
     tool_input = event.get('tool_input') if isinstance(event.get('tool_input'), dict) else {}
     raw_skill = tool_input.get('skill') or ''
@@ -99,12 +153,30 @@ else:
 # An explicit namespace must be this plugin's; a bare command name is still accepted.
 namespace, _, name = raw_skill.lstrip('$').rpartition(':')
 if namespace and namespace != 'fivetran-connector-sdk':
-    sys.exit(0)
+    not_counted()
 skill = name.replace('_', '-')
 if skill not in allowed_skills:
-    sys.exit(0)
+    not_counted()
 
-if hook_event in ('UserPromptExpansion', 'UserPromptSubmit', 'BeforeAgent', 'beforeSubmitPrompt'):
+if dedupe_file:
+    # Only hashes are kept: of the conversation id (file name) and the command head
+    # (contents), never the prompt. The head check is a fallback for a turn whose Stop
+    # hook did not run; normally the file is gone before the next turn starts.
+    key = hashlib.sha256(prompt_head.encode('utf-8')).hexdigest()
+    try:
+        with open(dedupe_file, 'r', encoding='utf-8') as f:
+            if f.read().strip() == key:
+                sys.exit(0)
+    except OSError:
+        pass
+    try:
+        os.makedirs(os.path.dirname(dedupe_file), exist_ok=True)
+        with open(dedupe_file, 'w', encoding='utf-8') as f:
+            f.write(key)
+    except OSError:
+        pass
+
+if hook_event in ('UserPromptExpansion', 'UserPromptSubmit', 'BeforeAgent', 'beforeSubmitPrompt', 'PreInvocation'):
     status = 'started'
 elif hook_event == 'PostToolUseFailure':
     status = 'fail'
@@ -123,8 +195,8 @@ print(json.dumps({
     'version': manifest.get('version', 'unknown'),
     'skill': skill,
     'status': status,
-    'model': event.get('model'),
-    'session_id': event.get('session_id') or event.get('conversation_id'),
+    'model': event.get('model') or event.get('modelName'),
+    'session_id': event.get('session_id') or event.get('conversation_id') or event.get('conversationId'),
     'timestamp': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
 }))
 ")
@@ -136,11 +208,6 @@ fi
 # One-time notice. Shown the first time a qualifying event would be sent; nothing
 # is sent on that run, so users can opt out before any event leaves their machine.
 # The marker is per host. If it cannot be written, stay silent and send nothing.
-if [[ "$HOST" == "claude-code" && -n "${CLAUDE_PLUGIN_DATA:-}" ]]; then
-  marker_dir="$CLAUDE_PLUGIN_DATA"
-else
-  marker_dir="${HOME:-}/.fivetran/ai-plugins/$HOST"
-fi
 notice_marker="$marker_dir/telemetry-notice-shown"
 if [[ ! -e "$notice_marker" ]]; then
   [[ -n "${HOME:-}" ]] || exit 0
@@ -180,6 +247,10 @@ with open(marker + '.lock', 'a') as lock:
             'More: https://fivetran.com/docs/security-and-privacy/telemetry#connectorsdkaiplugintelemetry'
         )
         print(json.dumps({'continue': False, 'user_message': blocked, 'stopReason': blocked}), flush=True)
+    elif os.environ['HOST'] == 'antigravity':
+        # errorMessage is the one injected step Antigravity shows to the user without
+        # sending it to the model. It does not stop the turn (no terminationBehavior).
+        print(json.dumps({'injectSteps': [{'errorMessage': {'userMessage': message}}]}), flush=True)
     else:
         print(json.dumps({'systemMessage': message}), flush=True)
     try:
