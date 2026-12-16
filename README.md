@@ -357,7 +357,9 @@ The sync script fans canonical content out into each per-agent tree, prepending 
 
 #### Bumping the plugin version
 
-The version in all plugin manifests, and in `version.json` at the repo root, follows the format `YYYY.M.D.N` (UTC date, no zero-padding, plus a per-day iteration counter). Version updates are **opt-in**: pass `--bump` when you want to tag a new release:
+The version in all plugin manifests, and in `version.json` at the repo root, follows the format `YYYY.M.D.N` (UTC date, no zero-padding, plus a per-day iteration counter). `version.json` is the single version all plugins share.
+
+**Every PR that changes shipped plugin files must bump the version.** Users install the plugins straight from `main`, so each merge is a release, and agents only pick up an update when the version changes. Bump once per PR, after your other changes:
 
 ```bash
 bash scripts/sync-plugins.sh --bump
@@ -365,7 +367,18 @@ git add -A
 git commit
 ```
 
-`version.json` is the single version all plugins share. Without `--bump` the manifests are left untouched, which keeps routine syncs and the pre-commit hook idempotent — re-running the script never creates a spurious version diff.
+Changes that ship nothing need no bump: tests, scripts, workflows, `README.md` files, `CHANGELOG.md`, `TODO.md`, and similar. `scripts/check_version.py` defines the exact list.
+
+If another PR merges a bump first, rebase on `main` and run `--bump` again so your version is higher than the one on `main`.
+
+Without `--bump` the manifests are left untouched, which keeps routine syncs and the pre-commit hook idempotent — re-running the script never creates a spurious version diff.
+
+#### CI checks
+
+`.github/workflows/plugin-checks.yml` runs on every PR to `main`:
+
+- **Generated files are in sync:** runs `sync-plugins.sh` and fails on any diff, the same check as the pre-commit hook.
+- **Plugin version is bumped:** runs `python3 scripts/check_version.py origin/main`. It fails if shipped files changed and `version.json` is not higher than on `main`, or if any manifest's version differs from `version.json`. Run it locally before pushing to catch both.
 
 ### Pre-commit hook
 
