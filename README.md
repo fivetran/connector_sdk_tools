@@ -411,7 +411,7 @@ export DO_NOT_TRACK=1                  # "1" or "true"
 export FIVETRAN_TELEMETRY_DISABLED=1
 ```
 
-**What the hook sees.** In Claude Code, ordinary prompts don't trigger the hook. It runs for this plugin's skill commands and after any `Skill` tool call, and ignores all but this plugin's five skills. Command arguments are never sent. Codex, Cursor, Gemini, and Antigravity have no such event, so their hooks receive every prompt. The script reads only the leading `/` or `$` token and discards the rest. Antigravity's hook can run more than once per prompt, so the plugin keeps a hash of the last counted command for each conversation under `~/.fivetran/ai-plugins/antigravity/` to avoid counting it twice. The prompt itself is never stored.
+**What the hook sees.** In Claude Code, ordinary prompts don't trigger the hook. It runs for this plugin's skill commands and after any `Skill` tool call, and ignores all but this plugin's five skills. Command arguments are never sent. Codex, Cursor, Gemini, and Antigravity have no such event, so their hooks receive every prompt. The script reads only the leading `/` or `$` token and discards the rest. Antigravity's hook can run more than once per prompt, so while a turn is running the plugin keeps a hash of its command under `~/.fivetran/ai-plugins/antigravity/` to count it only once, and deletes it when the turn ends. The prompt itself is never stored.
 
 Changes to the data sent are listed in [CHANGELOG.md](CHANGELOG.md).
 

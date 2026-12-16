@@ -18,8 +18,10 @@
 #                         "/" or "$" token of the prompt is read
 #   PreInvocation       — slash command invocations (Antigravity); only the
 #                         leading "/" token of lastUserInput is read. It may fire
-#                         once per model call, so repeats of the same prompt in a
-#                         conversation are dropped (see DEDUPE_DIR below)
+#                         once per model call, so a command is counted once per
+#                         turn (see DEDUPE_DIR below)
+#   Stop                — end of an Antigravity turn; clears that conversation's
+#                         dedupe state and sends nothing
 #   PostToolUse / PostToolUseFailure — Skill tool calls (Claude Code, Codex)
 #
 # Opt-out: FIVETRAN_TELEMETRY_DISABLED or DO_NOT_TRACK set to 1 or true.
@@ -73,8 +75,9 @@ else
   marker_dir="${HOME:-}/.fivetran/ai-plugins/$HOST"
 fi
 # Antigravity's PreInvocation may fire for every model call in a turn, each time
-# with the same lastUserInput. One file per conversation holds a hash of the last
-# counted command; an ordinary prompt in that conversation removes it.
+# with the same lastUserInput. One file per conversation records that this turn's
+# command was counted. The Stop hook removes it when the turn ends, so the same
+# command in a later turn counts again; an ordinary prompt also removes it.
 dedupe_dir=""
 [[ "$HOST" == "antigravity" && -n "${HOME:-}" ]] && dedupe_dir="$marker_dir/seen-prompts"
 
@@ -96,21 +99,30 @@ if not isinstance(event, dict):
     sys.exit(0)
 hook_event = event.get('hook_event_name') or event.get('hookEventName')
 
-# Antigravity (PreInvocation) uses camelCase fields: lastUserInput, conversationId, modelName.
+# Antigravity (PreInvocation, Stop) uses camelCase fields: lastUserInput, conversationId, modelName.
 dedupe_file = None
-if hook_event == 'PreInvocation':
+if hook_event in ('PreInvocation', 'Stop'):
     conversation = event.get('conversationId')
     if os.environ.get('DEDUPE_DIR') and isinstance(conversation, str) and conversation:
         name = hashlib.sha256(conversation.encode('utf-8')).hexdigest()[:32]
         dedupe_file = os.path.join(os.environ['DEDUPE_DIR'], name)
 
-def not_counted():
-    # An ordinary prompt ends the run of repeats, so the same command typed again counts.
+def clear_turn():
     if dedupe_file:
         try:
             os.remove(dedupe_file)
         except OSError:
             pass
+
+def not_counted():
+    # Not a Fivetran command: whatever was counted belonged to an earlier turn.
+    clear_turn()
+    sys.exit(0)
+
+if hook_event == 'Stop':
+    # End of the turn. A forced continuation keeps the same turn, so keep its state.
+    if event.get('continuationActive') is not True:
+        clear_turn()
     sys.exit(0)
 
 if hook_event == 'UserPromptExpansion':
@@ -147,7 +159,9 @@ if skill not in allowed_skills:
     not_counted()
 
 if dedupe_file:
-    # Only the hash of the conversation id and the command head is kept, never the prompt.
+    # Only hashes are kept: of the conversation id (file name) and the command head
+    # (contents), never the prompt. The head check is a fallback for a turn whose Stop
+    # hook did not run; normally the file is gone before the next turn starts.
     key = hashlib.sha256(prompt_head.encode('utf-8')).hexdigest()
     try:
         with open(dedupe_file, 'r', encoding='utf-8') as f:

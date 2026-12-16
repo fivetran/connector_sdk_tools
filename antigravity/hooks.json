@@ -6,6 +6,13 @@
         "command": "./hooks/log-skill-use.sh ./.antigravity-plugin/plugin.json antigravity",
         "timeout": 10
       }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./hooks/log-skill-use.sh ./.antigravity-plugin/plugin.json antigravity",
+        "timeout": 10
+      }
     ]
   }
 }

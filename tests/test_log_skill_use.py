@@ -320,9 +320,20 @@ PRE_INVOCATION = {"hookEventName": "PreInvocation", "conversationId": "conv-1", 
                   "lastUserInput": "/build-connector SECRET_ARGS for the GitHub API"}
 
 
+STOP = {"hookEventName": "Stop", "conversationId": "conv-1", "executionNum": 0,
+        "terminationReason": "COMPLETED", "fullyIdle": True, "continuationActive": False}
+
+
 class AntigravityTests(HookHarness):
     def run_ag(self, event, **kwargs):
         return self.run_hook(event, host="antigravity", **kwargs)
+
+    def wait_for(self, count):
+        deadline = time.time() + 3
+        while len(self.sent()) < count and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.3)  # let any extra (wrong) event arrive before counting
+        return self.sent()
 
     def test_pre_invocation_sends_started_with_camel_case_fields(self):
         result = self.run_ag(PRE_INVOCATION)
@@ -343,6 +354,44 @@ class AntigravityTests(HookHarness):
             self.run_ag({**PRE_INVOCATION, "invocationNum": num, "initialNumSteps": num * 4})
         time.sleep(0.5)
         self.assertEqual(len(self.sent()), 1)
+
+    def test_same_command_counts_again_in_the_next_turn(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.run_ag(STOP)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 2})
+        self.assertEqual(len(self.wait_for(2)), 2)
+
+    def test_command_after_the_notice_turn_counts(self):
+        self.run_ag(PRE_INVOCATION, mark_shown=False)  # notice, nothing sent
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1}, mark_shown=False)
+        self.run_ag(STOP, mark_shown=False)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 2}, mark_shown=False)
+        self.assertEqual(len(self.wait_for(1)), 1)
+
+    def test_prompts_sharing_a_long_prefix_count_in_separate_turns(self):
+        prefix = "/test-connector " + "x" * 200
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": prefix + " first"})
+        self.run_ag(STOP)
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": prefix + " second"})
+        self.assertEqual(len(self.wait_for(2)), 2)
+
+    def test_forced_continuation_keeps_the_turn(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**STOP, "continuationActive": True})
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.assertEqual(len(self.wait_for(1)), 1)
+
+    def test_stop_sends_nothing_and_prints_noop(self):
+        result = self.run_ag(STOP)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "{}"))
+        self.assertEqual(self.sent(expect=False), [])
+
+    def test_stop_only_clears_its_own_conversation(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**STOP, "conversationId": "conv-2"})
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.assertEqual(len(self.wait_for(1)), 1)
 
     def test_same_command_counts_again_after_an_ordinary_prompt(self):
         self.run_ag(PRE_INVOCATION)
@@ -426,13 +475,17 @@ class ConfigConsistencyTests(unittest.TestCase):
 
     def test_antigravity_hook_config_points_at_shipped_files(self):
         root = HOOK.parents[2] / "antigravity"
-        config = json.loads((root / "hooks.json").read_text())
-        [handler] = config["fivetran-skill-telemetry"]["PreInvocation"]
-        script, manifest, host = handler["command"].split()
-        # Antigravity runs plugin hooks with the plugin root as the working directory.
-        self.assertTrue((root / script).is_file() and os.access(root / script, os.X_OK))
-        self.assertTrue((root / manifest).is_file())
-        self.assertEqual(host, "antigravity")
+        config = json.loads((root / "hooks.json").read_text())["fivetran-skill-telemetry"]
+        # PreInvocation counts the command; Stop ends the turn so the next one counts again.
+        self.assertEqual(set(config), {"PreInvocation", "Stop"})
+        for event_name, handlers in config.items():
+            with self.subTest(event=event_name):
+                [handler] = handlers
+                script, manifest, host = handler["command"].split()
+                # Antigravity runs plugin hooks with the plugin root as the working directory.
+                self.assertTrue((root / script).is_file() and os.access(root / script, os.X_OK))
+                self.assertTrue((root / manifest).is_file())
+                self.assertEqual(host, "antigravity")
 
 
 if __name__ == "__main__":
