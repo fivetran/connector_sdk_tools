@@ -181,11 +181,13 @@ if dedupe_file:
         invocation = None
     if invocation is not None and invocation > 0:
         sys.exit(0)
+    # Records whose Stop hook never ran are left behind; after a day they no longer count.
+    cutoff = time.time() - 24 * 3600
     if invocation is None:
         # No invocationNum: the record alone says whether this command was counted.
         try:
             with open(dedupe_file, 'r', encoding='utf-8') as f:
-                if f.read().strip() == key:
+                if f.read().strip() == key and os.fstat(f.fileno()).st_mtime >= cutoff:
                     sys.exit(0)
         except OSError:
             pass
@@ -193,8 +195,7 @@ if dedupe_file:
         os.makedirs(os.path.dirname(dedupe_file), exist_ok=True)
         with open(dedupe_file, 'w', encoding='utf-8') as f:
             f.write(key)
-        # Records whose Stop hook never ran are left behind; remove the old ones.
-        cutoff = time.time() - 24 * 3600
+        # Remove the old records of other conversations.
         with os.scandir(os.path.dirname(dedupe_file)) as entries:
             for entry in entries:
                 if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:

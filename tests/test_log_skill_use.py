@@ -394,6 +394,20 @@ class AntigravityTests(HookHarness):
         self.run_ag(payload)
         self.assertEqual(len(self.wait_for(2)), 2)
 
+    def test_without_invocation_num_an_expired_record_does_not_hide_the_command(self):
+        # The earlier turn's Stop hook never ran, so its record is still there.
+        payload = {k: v for k, v in PRE_INVOCATION.items() if k != "invocationNum"}
+        self.run_ag(payload)
+        [record] = (self.home / ".fivetran/ai-plugins/antigravity/seen-prompts").iterdir()
+        os.utime(record, (time.time() - 23 * 3600,) * 2)
+        self.run_ag(payload)
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+        os.utime(record, (time.time() - 25 * 3600,) * 2)
+        self.run_ag(payload)
+        self.assertEqual(len(self.wait_for(2)), 2)
+        self.assertGreater(record.stat().st_mtime, time.time() - 60)  # rewritten, not left expired
+
     def test_old_records_are_removed(self):
         state = self.home / ".fivetran/ai-plugins/antigravity/seen-prompts"
         state.mkdir(parents=True)
