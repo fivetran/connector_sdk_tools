@@ -6,6 +6,7 @@ request body, so nothing touches the network.
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -55,8 +56,9 @@ class HookHarness(unittest.TestCase):
                          "HOME": str(self.home), "CLAUDE_PLUGIN_DATA": str(self.plugin_data)})
         full_env.update(env or {})
         data = raw if raw is not None else json.dumps(event)
+        # start_new_session: the hook gets no controlling terminal, so it cannot write to yours.
         return subprocess.run(["bash", str(HOOK), str(self.manifest), host], input=data, text=True,
-                              capture_output=True, env=full_env, timeout=15)
+                              capture_output=True, env=full_env, timeout=15, start_new_session=True)
 
     def sent(self, expect=True):
         """Bodies recorded by the stub curl (it runs in the background, so poll)."""
@@ -135,8 +137,6 @@ class NoticeTests(HookHarness):
                 text = self.notice_text(host, result.stdout)
                 for needle in ("DO_NOT_TRACK=1", "FIVETRAN_TELEMETRY_DISABLED=1", NOTICE_URL):
                     self.assertIn(needle, text)
-                # Only Antigravity's notice errors a non-interactive run, so only it says so.
-                self.assertEqual("non-interactive (-p) runs" in text, host == "antigravity")
                 self.assertTrue(self.marker(host).exists())
                 self.assertEqual(self.sent(expect=False), [])
 
@@ -438,6 +438,82 @@ class AntigravityTests(HookHarness):
         result = self.run_ag(PRE_INVOCATION, env={"DO_NOT_TRACK": "1"})
         self.assertEqual(result.stdout.strip(), "{}")
         self.assertEqual(self.sent(expect=False), [])
+
+
+class AntigravityNoticeTerminalTests(HookHarness):
+    """In a non-interactive (-p) run Antigravity does not display the notice step, so the hook
+    also writes the notice to the terminal. It knows the mode from its parent's flags."""
+
+    def run_under(self, cli_flags, with_terminal):
+        """Run the hook as a child of a process started with cli_flags; return (result, terminal text)."""
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CURL_LOG": str(self.curl_log),
+               "HOME": str(self.home)}
+        for name in ("DO_NOT_TRACK", "FIVETRAN_TELEMETRY_DISABLED"):
+            env.pop(name, None)
+        # The stand-in CLI: a shell that runs the hook as a child, so its flags are the hook's parent's.
+        stand_in = ["bash", "-c", 'bash "$0" "$1" antigravity; exit $?', str(HOOK), str(self.manifest), *cli_flags]
+        if not with_terminal:
+            result = subprocess.run(stand_in, input=json.dumps(PRE_INVOCATION), text=True, capture_output=True,
+                                    env=env, timeout=15, start_new_session=True)
+            return result, ""
+        import fcntl, pty, termios, threading
+        master, slave = pty.openpty()
+        shown = []
+
+        def read_terminal():  # a terminal always reads; without this the hook's write could block
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                shown.append(chunk)
+
+        def make_controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        reader = threading.Thread(target=read_terminal, daemon=True)
+        reader.start()
+        try:
+            result = subprocess.run(stand_in, input=json.dumps(PRE_INVOCATION), text=True, capture_output=True,
+                                    env=env, timeout=15, preexec_fn=make_controlling_terminal)
+        finally:
+            os.close(slave)
+        reader.join(timeout=2)
+        os.close(master)
+        return result, b"".join(shown).decode().replace("\r\n", "\n")
+
+    def assert_notice_step(self, result):
+        self.assertEqual(result.returncode, 0)
+        [step] = json.loads(result.stdout)["injectSteps"]
+        self.assertIn(NOTICE_URL, step["errorMessage"]["userMessage"])
+        self.assertTrue(self.marker("antigravity").exists())
+        self.assertEqual(self.sent(expect=False), [])
+        return step["errorMessage"]["userMessage"]
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs a pseudo-terminal")
+    def test_non_interactive_run_writes_notice_to_the_terminal(self):
+        for flag in ("-p", "--print", "--prompt"):
+            with self.subTest(flag=flag):
+                shutil.rmtree(self.home / ".fivetran", ignore_errors=True)  # first use again
+                result, shown = self.run_under(["--print-timeout", "120s", flag, "/build-connector x"], True)
+                self.assertEqual(shown, self.assert_notice_step(result) + "\n")
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs a pseudo-terminal")
+    def test_interactive_run_does_not_write_to_the_terminal(self):
+        for flags in ([], ["-i", "/build-connector x"], ["--prompt-interactive", "x", "--print-timeout", "120s"]):
+            with self.subTest(flags=flags):
+                shutil.rmtree(self.home / ".fivetran", ignore_errors=True)  # first use again
+                result, shown = self.run_under(flags, True)
+                self.assert_notice_step(result)
+                self.assertEqual(shown, "")
+
+    def test_non_interactive_run_without_a_terminal_still_returns_the_notice_step(self):
+        result, _ = self.run_under(["-p", "/build-connector x"], False)
+        self.assert_notice_step(result)
+        self.assertEqual(result.stderr, "")
 
 
 class BadInputTests(HookHarness):

@@ -419,7 +419,7 @@ git config core.hooksPath .githooks
 
 This plugin collects **anonymous usage data** to help improve the product. When one of its skills (build, test, deploy, evaluate, or submit-to-community-catalog) runs, it sends one small event with: skill name, plugin name and version, model, status (`started`, `ok`, or `fail`), session ID, and timestamp. No prompts, code, file contents, credentials, or personal information are ever collected.
 
-**One-time notice.** The first time a Fivetran skill is used, the plugin shows a short notice and sends no event on that run, so you can opt out first. In Cursor the notice is shown by blocking that first prompt once, so submit it again to run it. In Antigravity the notice is shown as an error message that is not sent to the model; the prompt still runs, but a non-interactive (`-p`) run exits with a nonzero code on that first use. For scripts and CI, set one of the opt-out variables below so the notice is skipped.
+**One-time notice.** The first time a Fivetran skill is used, the plugin shows a short notice and sends no event on that run, so you can opt out first. In Cursor the notice is shown by blocking that first prompt once, so submit it again to run it. In Antigravity the notice is shown as an error message that is not sent to the model, and the prompt still runs; a non-interactive (`-p`) run prints the notice to your terminal instead. A run with no terminal (CI, cron, a container) cannot display the notice, so for scripts and CI set one of the opt-out variables below if you do not want events sent.
 
 **Opt out.** Set either variable in your shell profile (`~/.zshrc`, `~/.bashrc`, etc.):
 

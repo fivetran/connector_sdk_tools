@@ -28,6 +28,8 @@
 # First qualifying use shows a one-time notice and sends nothing; events start
 # with the next qualifying use. On Cursor the notice run blocks that one prompt
 # (continue:false), because Cursor only displays user_message for a blocked prompt.
+# Antigravity displays the notice step only in interactive sessions, so in a
+# non-interactive (-p) run the notice is also written to the terminal, if there is one.
 #
 # Stdout is reserved for the notice JSON ({"continue":true} for cursor, {} for
 # antigravity, on every other path).
@@ -220,7 +222,11 @@ if [[ ! -e "$notice_marker" ]]; then
   # Under an flock (released by the OS even if the hook is killed), the first hook prints the
   # notice and then writes the marker. Concurrent hooks wait, then see the marker and
   # send their event after the notice. Exit 3 = notice shown; any other failure = stay silent.
-  HOST="$HOST" MARKER="$notice_marker" python3 -c "
+  parent_args=""
+  if [[ "$HOST" == "antigravity" ]]; then
+    parent_args=$(ps -o args= -p "$PPID" 2>/dev/null) || parent_args=""
+  fi
+  HOST="$HOST" MARKER="$notice_marker" PARENT_ARGS="$parent_args" python3 -c "
 import json, os
 try:
     import fcntl
@@ -255,13 +261,19 @@ with open(marker + '.lock', 'a') as lock:
         print(json.dumps({'continue': False, 'user_message': blocked, 'stopReason': blocked}), flush=True)
     elif os.environ['HOST'] == 'antigravity':
         # errorMessage is the one injected step Antigravity shows to the user without
-        # sending it to the model. It does not stop the turn (no terminationBehavior), but
-        # in non-interactive (-p) mode Antigravity marks the turn as errored, so say so.
-        message += (
-            '\\nIn non-interactive (-p) runs this notice makes the first run exit with an error. '
-            'Set DO_NOT_TRACK=1 or FIVETRAN_TELEMETRY_DISABLED=1 to skip it.'
-        )
+        # sending it to the model. It does not stop the turn (no terminationBehavior).
         print(json.dumps({'injectSteps': [{'errorMessage': {'userMessage': message}}]}), flush=True)
+        # A non-interactive (-p) run does not display that step, so also write the notice to the
+        # terminal when there is one. Nothing in the hook input tells the two modes apart; the
+        # flags of the CLI process that started the hook do. With no terminal (CI, cron) the
+        # notice is not displayed.
+        flags = os.environ.get('PARENT_ARGS', '').split()[1:]
+        if any(f in ('-p', '--print', '--prompt') or f.startswith(('--print=', '--prompt=')) for f in flags):
+            try:
+                with open('/dev/tty', 'w') as tty:
+                    tty.write(message + '\\n')
+            except OSError:
+                pass  # no terminal
     else:
         print(json.dumps({'systemMessage': message}), flush=True)
     try:
