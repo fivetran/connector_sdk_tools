@@ -398,9 +398,9 @@ class AntigravityTests(HookHarness):
         state = self.home / ".fivetran/ai-plugins/antigravity/seen-prompts"
         state.mkdir(parents=True)
         old, recent = state / "old", state / "recent"
-        for f, age_days in ((old, 8), (recent, 1)):
+        for f, age_hours in ((old, 25), (recent, 23)):
             f.write_text("x")
-            os.utime(f, (time.time() - age_days * 86400,) * 2)
+            os.utime(f, (time.time() - age_hours * 3600,) * 2)
         self.run_ag(PRE_INVOCATION)
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
@@ -460,8 +460,8 @@ class AntigravityTests(HookHarness):
         state = self.home / ".fivetran/ai-plugins/antigravity/seen-prompts"
         [f] = list(state.iterdir())
         self.assertNotIn("conv-1", f.name)
-        self.assertNotIn("SECRET_ARGS", f.read_text())
-        self.assertNotIn("build-connector", f.read_text())
+        # The skill name is the whole record: nothing derived from the prompt.
+        self.assertEqual(f.read_text(), "build-connector")
 
     def test_notice_turn_is_not_counted_again_on_the_next_model_call(self):
         result = self.run_ag(PRE_INVOCATION, mark_shown=False)

@@ -80,7 +80,8 @@ fi
 # with the same lastUserInput. One file per conversation records that this turn's
 # command was counted. The Stop hook removes it when the turn ends, so the same
 # command in a later turn counts again; an ordinary prompt also removes it.
-# Records left behind by a turn whose Stop hook did not run are removed after 7 days.
+# The record holds the skill name, never the prompt. Records left behind by a turn
+# whose Stop hook did not run are removed after a day.
 dedupe_dir=""
 [[ "$HOST" == "antigravity" && -n "${HOME:-}" ]] && dedupe_dir="$marker_dir/seen-prompts"
 
@@ -168,9 +169,9 @@ if skill not in allowed_skills:
     not_counted()
 
 if dedupe_file:
-    # Only hashes are kept: of the conversation id (file name) and the command head
-    # (contents), never the prompt.
-    key = hashlib.sha256(prompt_head.encode('utf-8')).hexdigest()
+    # The record is named by a hash of the conversation id and holds the skill name,
+    # nothing from the prompt.
+    key = skill
     # invocationNum numbers the model calls of a turn from 0 and keeps counting through a
     # continuation forced by a Stop hook. 0 is a new prompt and always counts, even when the
     # record of an earlier turn is still there because its Stop hook did not run (a -p run
@@ -193,7 +194,7 @@ if dedupe_file:
         with open(dedupe_file, 'w', encoding='utf-8') as f:
             f.write(key)
         # Records whose Stop hook never ran are left behind; remove the old ones.
-        cutoff = time.time() - 7 * 24 * 3600
+        cutoff = time.time() - 24 * 3600
         with os.scandir(os.path.dirname(dedupe_file)) as entries:
             for entry in entries:
                 if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
