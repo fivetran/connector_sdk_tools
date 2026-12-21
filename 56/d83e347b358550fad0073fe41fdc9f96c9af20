@@ -1,0 +1,29 @@
+README.md
+  12ba9e35a7b740d3 422
+tests/test_log_skill_use.py
+  12ba9e35a7b740d3 138-139
+canonical/hooks/log-skill-use.sh
+  12ba9e35a7b740d3 252-257
+antigravity/README.md
+  12ba9e35a7b740d3 66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.4",
+  "base_commit_sha": "56d83e347b358550fad0073fe41fdc9f96c9af20",
+  "prompts": {
+    "12ba9e35a7b740d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e1019dde-7d88-45f0-9acc-62a927b7afa9",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "anushka.parashar <anushka.parashar@fivetran.com>",
+      "messages": [],
+      "total_additions": 10,
+      "total_deletions": 3,
+      "accepted_lines": 10,
+      "overriden_lines": 0
+    }
+  }
+}
