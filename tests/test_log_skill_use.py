@@ -378,7 +378,8 @@ class AntigravityTests(HookHarness):
         self.run_ag({**PRE_INVOCATION, "lastUserInput": prefix + " second"})
         self.assertEqual(len(self.wait_for(2)), 2)
 
-    def test_forced_continuation_keeps_the_turn(self):
+    def test_stop_in_a_continued_turn_keeps_the_record(self):
+        # continuationActive marks a turn that an earlier Stop hook already continued.
         self.run_ag(PRE_INVOCATION)
         self.run_ag({**STOP, "continuationActive": True})
         self.run_ag({**PRE_INVOCATION, "invocationNum": 1})

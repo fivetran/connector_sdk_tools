@@ -120,7 +120,13 @@ def not_counted():
     sys.exit(0)
 
 if hook_event == 'Stop':
-    # End of the turn. A forced continuation keeps the same turn, so keep its state.
+    # Clear the record so the same command counts again in the next turn.
+    # continuationActive is true when this turn was already continued by an earlier Stop
+    # hook, not when a continuation is about to follow; nothing in the payload says that.
+    # Known limit, only when another Stop hook forces a continuation: the continued turn
+    # may be counted once more, and the record kept here hides the same command if it is
+    # the very next prompt. Clearing on every Stop would instead add a count per
+    # continuation, with no upper bound in a loop.
     if event.get('continuationActive') is not True:
         clear_turn()
     sys.exit(0)
