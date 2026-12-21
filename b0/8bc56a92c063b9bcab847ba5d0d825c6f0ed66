@@ -1,0 +1,23 @@
+canonical/hooks/log-skill-use.sh
+  98f03b216e2621c7 26,170-173,175,177-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.4",
+  "base_commit_sha": "b08bc56a92c063b9bcab847ba5d0d825c6f0ed66",
+  "prompts": {
+    "98f03b216e2621c7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1a708c68-0f9d-4436-93c0-0773f239d2c9",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "unknown",
+      "messages": [],
+      "total_additions": 12,
+      "total_deletions": 3,
+      "accepted_lines": 8,
+      "overriden_lines": 0
+    }
+  }
+}

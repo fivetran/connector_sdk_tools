@@ -1,0 +1,23 @@
+CHANGELOG.md
+  81f518c06bc82424 7-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.4",
+  "base_commit_sha": "61ce02654826fd7071dfa45ef24cf76b7bb26d2a",
+  "prompts": {
+    "81f518c06bc82424": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a718627c-1a55-473b-b190-a6d38122cd81",
+        "model": "<synthetic>"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 5,
+      "total_deletions": 1,
+      "accepted_lines": 4,
+      "overriden_lines": 0
+    }
+  }
+}

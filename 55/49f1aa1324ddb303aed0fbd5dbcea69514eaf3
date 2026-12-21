@@ -1,0 +1,69 @@
+CHANGELOG.md
+  d82d718895936a82 7-17
+  067245913934cffd 40,42
+  4c0ca72c13fd48e7 32-39,41
+  61d16e65ade385c6 71-75,77
+canonical/hooks/log-skill-use.sh
+  d82d718895936a82 120-140,150,189-191
+tests/test_log_skill_use.py
+  d82d718895936a82 17-19,50-56,130,280-357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.4",
+  "base_commit_sha": "5549f1aa1324ddb303aed0fbd5dbcea69514eaf3",
+  "prompts": {
+    "067245913934cffd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "rollout-2026-11-22T01-03-39-01a1ff99-99f6-7912-b2ca-4ec9ac5335c6",
+        "model": "unknown"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 15,
+      "total_deletions": 33,
+      "accepted_lines": 2,
+      "overriden_lines": 0
+    },
+    "4c0ca72c13fd48e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "03e3be06-6250-4827-a117-a2706c67af69",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 61,
+      "total_deletions": 3,
+      "accepted_lines": 9,
+      "overriden_lines": 0
+    },
+    "61d16e65ade385c6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ddddf34e-6647-44ba-a6f6-64915a99efae",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 0,
+      "total_deletions": 0,
+      "accepted_lines": 6,
+      "overriden_lines": 0
+    },
+    "d82d718895936a82": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3456990e-16c8-488d-b2d4-9edaac0d7891",
+        "model": "claude-opus-5"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 123,
+      "total_deletions": 6,
+      "accepted_lines": 125,
+      "overriden_lines": 0
+    }
+  }
+}

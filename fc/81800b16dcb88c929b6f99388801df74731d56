@@ -1,0 +1,49 @@
+CHANGELOG.md
+  d82d718895936a82 7-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.4",
+  "base_commit_sha": "fc81800b16dcb88c929b6f99388801df74731d56",
+  "prompts": {
+    "3ca7d4fa21951dff": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3421b19-6477-44df-9b06-e25b05ab463b",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 22,
+      "total_deletions": 22,
+      "accepted_lines": 2,
+      "overriden_lines": 0
+    },
+    "89dc3e85dbd73782": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ea66ccdf-7fc3-4df3-8b76-d23b9d8c6082",
+        "model": "claude-sonnet-5"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 314,
+      "total_deletions": 406,
+      "accepted_lines": 307,
+      "overriden_lines": 0
+    },
+    "d82d718895936a82": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3456990e-16c8-488d-b2d4-9edaac0d7891",
+        "model": "claude-opus-5"
+      },
+      "human_author": "fivetran-JenasVimal <jenas.vimal@fivetran.com>",
+      "messages": [],
+      "total_additions": 7,
+      "total_deletions": 0,
+      "accepted_lines": 7,
+      "overriden_lines": 0
+    }
+  }
+}
