@@ -135,6 +135,8 @@ class NoticeTests(HookHarness):
                 text = self.notice_text(host, result.stdout)
                 for needle in ("DO_NOT_TRACK=1", "FIVETRAN_TELEMETRY_DISABLED=1", NOTICE_URL):
                     self.assertIn(needle, text)
+                # Only Antigravity's notice errors a non-interactive run, so only it says so.
+                self.assertEqual("non-interactive (-p) runs" in text, host == "antigravity")
                 self.assertTrue(self.marker(host).exists())
                 self.assertEqual(self.sent(expect=False), [])
 

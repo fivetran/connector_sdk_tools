@@ -249,7 +249,12 @@ with open(marker + '.lock', 'a') as lock:
         print(json.dumps({'continue': False, 'user_message': blocked, 'stopReason': blocked}), flush=True)
     elif os.environ['HOST'] == 'antigravity':
         # errorMessage is the one injected step Antigravity shows to the user without
-        # sending it to the model. It does not stop the turn (no terminationBehavior).
+        # sending it to the model. It does not stop the turn (no terminationBehavior), but
+        # in non-interactive (-p) mode Antigravity marks the turn as errored, so say so.
+        message += (
+            '\\nIn non-interactive (-p) runs this notice makes the first run exit with an error. '
+            'Set DO_NOT_TRACK=1 or FIVETRAN_TELEMETRY_DISABLED=1 to skip it.'
+        )
         print(json.dumps({'injectSteps': [{'errorMessage': {'userMessage': message}}]}), flush=True)
     else:
         print(json.dumps({'systemMessage': message}), flush=True)
