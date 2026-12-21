@@ -14,5 +14,5 @@ Users install these plugins straight from `main`, so every merge that changes sh
 When reviewing a pull request:
 
 - If it changes any shipped plugin file and `version.json` is not higher than on `main`, flag it and tell the author to run `bash scripts/sync-plugins.sh --bump` and commit the result.
-- Paths that are not shipped, and need no bump, are listed in `NOT_SHIPPED` in `scripts/check_version.py`: tests, scripts, git hooks, workflows, README files, `CHANGELOG.md`, `TODO.md`, `LICENSE`, `.gitignore`, and this file. A moved or deleted shipped file still counts as a shipped change.
+- Paths that are not shipped, and need no bump, are listed in `NOT_SHIPPED` in `scripts/check_version.py`: tests, scripts, git hooks, workflows, the root and per-plugin README files (a README deeper in a skill counts as shipped), `CHANGELOG.md`, `TODO.md`, `LICENSE`, `.gitignore`, and this file. A moved or deleted shipped file still counts as a shipped change.
 - Every `"version"` field in the files listed by `bash scripts/sync-plugins.sh --list-version-files` must equal `version.json`. Flag any that differ.

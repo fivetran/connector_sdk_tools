@@ -7,7 +7,10 @@ Fails when:
   1. any file that carries the plugin version (see `sync-plugins.sh
      --list-version-files`) has a "version" that differs from version.json, or
   2. the branch changes shipped plugin files but version.json is not higher
-     than on base-ref.
+     than on base-ref, or base-ref has no readable version.json.
+
+Files are read as committed at HEAD, never from the working tree, so commit
+the result of `--bump` before running this.
 
 Users install the plugins straight from main, so every merge that changes
 shipped files is a release: agents only pick up an update when the version
@@ -19,7 +22,7 @@ import json
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,8 +35,6 @@ NOT_SHIPPED = (
     ".githooks/*",
     ".github/workflows/*",
     ".github/copilot-instructions.md",
-    "README.md",
-    "*/README.md",
     "CHANGELOG.md",
     "TODO.md",
     "LICENSE",
@@ -41,12 +42,36 @@ NOT_SHIPPED = (
     "version.json",
 )
 
+# Top-level and per-plugin READMEs (README.md, <plugin>/README.md) are docs only.
+# Deeper READMEs, such as inside a skill, can be read by agents, so they count.
+README_MAX_DEPTH = 2
+
 FIX = "Run `bash scripts/sync-plugins.sh --bump` and commit the result."
+
+
+class CheckError(Exception):
+    """A problem that should be reported as a plain error, not a traceback."""
 
 
 def git(*args):
     return subprocess.run(["git", *args], cwd=REPO_ROOT, check=True,
                           capture_output=True, text=True).stdout
+
+
+def read_json_at_head(name):
+    """Parse a JSON file as committed at HEAD.
+
+    Reading the commit, not the working tree, means an uncommitted `--bump`
+    can't make an unbumped commit look fine (the pre-push hook checks HEAD).
+    """
+    try:
+        text = git("show", f"HEAD:{name}")
+    except subprocess.CalledProcessError:
+        raise CheckError(f"{name}: not found at HEAD (is it committed?)")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise CheckError(f"{name}: invalid JSON ({exc})")
 
 
 # YYYY.M.D.N: UTC date without zero-padding, then a per-day counter from 1.
@@ -81,11 +106,12 @@ def version_files():
 def check_consistent(expected):
     errors = []
     for name in version_files():
-        path = REPO_ROOT / name
-        if not path.is_file():
-            errors.append(f"{name}: listed in sync-plugins.sh but missing")
+        try:
+            document = read_json_at_head(name)
+        except CheckError as exc:
+            errors.append(f"{exc} (listed in sync-plugins.sh)" if "not found" in str(exc) else str(exc))
             continue
-        found = list(versions_in(json.loads(path.read_text())))
+        found = list(versions_in(document))
         if not found:
             errors.append(f"{name}: no \"version\" field")
             continue
@@ -98,6 +124,9 @@ def check_consistent(expected):
 
 
 def is_shipped(path):
+    parts = PurePosixPath(path).parts
+    if parts[-1] == "README.md" and len(parts) <= README_MAX_DEPTH:
+        return False
     return not any(fnmatch.fnmatch(path, pattern) for pattern in NOT_SHIPPED)
 
 
@@ -109,14 +138,15 @@ def check_bumped(base_ref, head_version):
     if not shipped:
         print(f"No shipped plugin files changed against {base_ref}; no bump needed.")
         return []
+    # Fail closed: a base without a usable version means a wrong ref or a broken
+    # checkout (e.g. a shallow clone), and skipping would let any PR through.
     try:
         base_version = json.loads(git("show", f"{base_ref}:version.json"))["version"]
-    except subprocess.CalledProcessError:
-        print(f"{base_ref} has no version.json; skipping the bump check.")
-        return []
+    except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError, TypeError):
+        return [f"can't read a version from version.json on {base_ref}; "
+                "check the base ref exists and was fetched (CI needs fetch-depth: 0)"]
     if parse_version(base_version) is None:
-        print(f"{base_ref} has version {base_version!r}, which isn't YYYY.M.D.N; skipping the bump check.")
-        return []
+        return [f"{base_ref} has version {base_version!r}, which isn't YYYY.M.D.N"]
     if parse_version(head_version) > parse_version(base_version):
         print(f"Version bumped: {base_version} -> {head_version}.")
         return []
@@ -128,14 +158,22 @@ def check_bumped(base_ref, head_version):
 
 def main():
     base_ref = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
-    head_version = json.loads((REPO_ROOT / "version.json").read_text())["version"]
+    try:
+        head_version = read_json_at_head("version.json").get("version")
+    except (CheckError, AttributeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     if parse_version(head_version) is None:
         # Every later check compares against this, so stop here.
         print(f"ERROR: version.json has version {json.dumps(head_version)}, which isn't YYYY.M.D.N "
               "(UTC date without zero-padding, then a per-day counter from 1).", file=sys.stderr)
         print(FIX, file=sys.stderr)
         return 1
-    errors = check_consistent(head_version) + check_bumped(base_ref, head_version)
+    try:
+        errors = check_consistent(head_version) + check_bumped(base_ref, head_version)
+    except subprocess.CalledProcessError as exc:
+        print(f"ERROR: `{' '.join(exc.cmd)}` failed: {(exc.stderr or '').strip()}", file=sys.stderr)
+        return 1
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
     if errors:

@@ -49,8 +49,8 @@ class CheckVersionTests(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "change")
 
-    def check(self):
-        return subprocess.run(["python3", "scripts/check_version.py", "main"], cwd=self.repo,
+    def check(self, base="main"):
+        return subprocess.run(["python3", "scripts/check_version.py", base], cwd=self.repo,
                               capture_output=True, text=True)
 
     def test_shipped_change_without_bump_fails(self):
@@ -112,7 +112,6 @@ class CheckVersionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(name, result.stderr)
 
-
     def test_version_outside_the_format_fails(self):
         # 2026.12.3.2.0 would sort above 2026.12.3.2 as a tuple; it must be rejected instead.
         for bad in ("2026.12.3.2.0", "2026.012.3.1", "2026.12.03.1", "2026.13.1.1", "2026.12.3.0",
@@ -131,6 +130,7 @@ class CheckVersionTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.write(name, json.dumps({"metadata": {"version": OLD},
                                              "plugins": [{"name": "p", "version": bad}]}))
+                self.commit()
                 result = self.check()
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(f"{name}: version {json.dumps(bad)}", result.stderr)
@@ -141,6 +141,55 @@ class CheckVersionTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1)
         self.assertIn("skills/build-connector/SKILL.md", result.stderr)
+
+
+    def test_uncommitted_bump_does_not_mask_an_unbumped_commit(self):
+        # The pre-push hook judges HEAD: a bump left in the working tree isn't pushed.
+        self.write("skills/build-connector/SKILL.md", "changed\n")
+        self.commit()
+        self.set_version(NEW)  # not committed
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is not higher", result.stderr)
+
+    def test_unreadable_base_fails_closed(self):
+        self.write("skills/build-connector/SKILL.md", "changed\n")
+        self.set_version(NEW)
+        self.commit()
+        result = self.check("no-such-ref")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        # A base that exists but has no version.json must not be skipped either.
+        self.git("checkout", "-qb", "no-version", "main")
+        self.git("rm", "-q", "version.json")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "drop")
+        self.git("checkout", "-q", "feature")
+        result = self.check("no-version")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("can't read a version", result.stderr)
+
+    def test_readme_inside_a_skill_needs_a_bump(self):
+        # Top-level and per-plugin READMEs are docs; deeper ones can be read by agents.
+        self.write("skills/build-connector/README.md", "agent-visible\n")
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("skills/build-connector/README.md", result.stderr)
+
+    def test_missing_or_invalid_manifest_is_reported_cleanly(self):
+        name = self.version_files[1]
+        self.git("rm", "-q", name)
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{name}: not found at HEAD", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.write(name, "{not json")
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{name}: invalid JSON", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class RealRepoTests(unittest.TestCase):

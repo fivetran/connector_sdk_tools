@@ -367,7 +367,7 @@ git add -A
 git commit
 ```
 
-Changes that ship nothing need no bump: tests, scripts, workflows, `README.md` files, `CHANGELOG.md`, `TODO.md`, and similar. `scripts/check_version.py` defines the exact list.
+Changes that ship nothing need no bump: tests, scripts, workflows, the root and per-plugin `README.md` files (a README deeper in a skill does count), `CHANGELOG.md`, `TODO.md`, and similar. `scripts/check_version.py` defines the exact list.
 
 If another PR merges a bump first, rebase on `main` and run `--bump` again so your version is higher than the one on `main`.
 
@@ -378,7 +378,8 @@ Without `--bump` the manifests are left untouched, which keeps routine syncs and
 `.github/workflows/plugin-checks.yml` runs on every PR to `main`:
 
 - **Generated files are in sync:** runs `sync-plugins.sh` and fails on any diff, the same check as the pre-commit hook.
-- **Plugin version is bumped:** runs `python3 scripts/check_version.py origin/main`. It fails if shipped files changed and `version.json` is not higher than on `main`, or if any manifest's version differs from `version.json`. Run it locally before pushing to catch both.
+- **Plugin check tests:** runs the unit tests for `check_version.py`.
+- **Plugin version is bumped:** runs `python3 scripts/check_version.py origin/main`. It fails if shipped files changed and `version.json` is not higher than on `main`, or if any manifest's version differs from `version.json`. It reads the files as committed at `HEAD`, so commit the result of `--bump` first. It also fails if the base branch has no readable `version.json`. Run it locally before pushing to catch both.
 
 GitHub Actions is currently disabled for this repo by the organization, so these checks don't run yet. Until it's enabled, the pre-push hook catches a missing bump locally, and `.github/copilot-instructions.md` asks Copilot's PR review to flag one. Remove the version-bump section from that file once the CI check is required on `main`.
 
