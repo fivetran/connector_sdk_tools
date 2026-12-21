@@ -49,19 +49,42 @@
 set -euo pipefail
 
 # --- Argument parsing ---
-# --bump   Increment the plugin version. Omit for routine content syncs (e.g.
-#          the pre-commit hook) so the script stays idempotent: running it on
-#          an already-synced repo produces no diff.
+# --bump                Increment the plugin version. Every PR that changes
+#                       shipped plugin files must bump it; CI enforces this
+#                       (scripts/check_version.py). Omit for routine content
+#                       syncs (e.g. the pre-commit hook) so the script stays
+#                       idempotent: running it on a synced repo gives no diff.
+# --list-version-files  Print the files that carry the plugin version, one per
+#                       line, and exit. Used by scripts/check_version.py.
 BUMP_VERSION=false
+LIST_VERSION_FILES=false
 for arg in "$@"; do
   case "$arg" in
     --bump) BUMP_VERSION=true ;;
+    --list-version-files) LIST_VERSION_FILES=true ;;
     *) echo "Unknown argument: $arg" >&2; exit 1 ;;
   esac
 done
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
+
+# Every file that carries the plugin version. version.json is the source of
+# truth; --bump rewrites every "version" field in each of these files.
+VERSION_FILES=(
+  version.json
+  claude-code/.claude-plugin/plugin.json
+  codex/.codex-plugin/plugin.json
+  gemini-extension.json
+  .github/plugin/marketplace.json
+  cursor/.cursor-plugin/plugin.json
+  .cursor-plugin/marketplace.json
+)
+
+if [[ "$LIST_VERSION_FILES" == true ]]; then
+  printf '%s\n' "${VERSION_FILES[@]}"
+  exit 0
+fi
 
 # --- Guard: no commands/ in the Claude Code plugin ---
 # Claude Code turns both skills/<name>/SKILL.md and commands/<name>.md into the
@@ -123,13 +146,9 @@ update_version_in_file() {
 if [[ "$BUMP_VERSION" == true ]]; then
   NEW_VERSION="$(compute_version)"
   echo "Bumping plugin version to $NEW_VERSION..."
-  update_version_in_file "version.json" "$NEW_VERSION"
-  update_version_in_file "claude-code/.claude-plugin/plugin.json" "$NEW_VERSION"
-  update_version_in_file "codex/.codex-plugin/plugin.json" "$NEW_VERSION"
-  update_version_in_file "gemini-extension.json" "$NEW_VERSION"
-  update_version_in_file ".github/plugin/marketplace.json" "$NEW_VERSION"
-  update_version_in_file "cursor/.cursor-plugin/plugin.json" "$NEW_VERSION"
-  update_version_in_file ".cursor-plugin/marketplace.json" "$NEW_VERSION"
+  for version_file in "${VERSION_FILES[@]}"; do
+    update_version_in_file "$version_file" "$NEW_VERSION"
+  done
 else
   echo "Skipping version bump (pass --bump to increment the version)."
 fi

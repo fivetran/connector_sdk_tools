@@ -357,7 +357,9 @@ The sync script fans canonical content out into each per-agent tree, prepending 
 
 #### Bumping the plugin version
 
-The version in all plugin manifests, and in `version.json` at the repo root, follows the format `YYYY.M.D.N` (UTC date, no zero-padding, plus a per-day iteration counter). Version updates are **opt-in**: pass `--bump` when you want to tag a new release:
+The version in all plugin manifests, and in `version.json` at the repo root, follows the format `YYYY.M.D.N` (UTC date, no zero-padding, plus a per-day iteration counter). `version.json` is the single version all plugins share.
+
+**Every PR that changes shipped plugin files must bump the version.** Users install the plugins straight from `main`, so each merge is a release, and agents only pick up an update when the version changes. Bump once per PR, after your other changes:
 
 ```bash
 bash scripts/sync-plugins.sh --bump
@@ -365,13 +367,28 @@ git add -A
 git commit
 ```
 
-`version.json` is the single version all plugins share. Without `--bump` the manifests are left untouched, which keeps routine syncs and the pre-commit hook idempotent — re-running the script never creates a spurious version diff.
+Changes that ship nothing need no bump: tests, scripts, workflows, the root and per-plugin `README.md` files (a README deeper in a skill does count), `CHANGELOG.md`, `TODO.md`, and similar. `scripts/check_version.py` defines the exact list.
 
-### Pre-commit hook
+If another PR merges a bump first, rebase on `main` and run `--bump` again so your version is higher than the one on `main`.
 
-A hook in `.githooks/pre-commit` runs `sync-plugins.sh` (without `--bump`) and fails the commit if any generated file would change — i.e., if you edited a canonical file but forgot to re-sync.
+Without `--bump` the manifests are left untouched, which keeps routine syncs and the pre-commit hook idempotent — re-running the script never creates a spurious version diff.
 
-Install once per clone:
+#### CI checks
+
+`.github/workflows/plugin-checks.yml` runs on every PR to `main`:
+
+- **Generated files are in sync:** runs `sync-plugins.sh` and fails on any diff, the same check as the pre-commit hook.
+- **Plugin check tests:** runs the unit tests for `check_version.py`.
+- **Plugin version is bumped:** runs `python3 scripts/check_version.py origin/main`. It fails if shipped files changed and `version.json` is not higher than on `main`, or if any manifest's version differs from `version.json`. It reads the files as committed at `HEAD`, so commit the result of `--bump` first. It also fails if the base branch has no readable `version.json`. Run it locally before pushing to catch both.
+
+GitHub Actions is currently disabled for this repo by the organization, so these checks don't run yet. Until it's enabled, the pre-push hook catches a missing bump locally, and `.github/copilot-instructions.md` asks Copilot's PR review to flag one. Remove the version-bump section from that file once the CI check is required on `main`.
+
+### Git hooks
+
+- **`.githooks/pre-commit`** runs `sync-plugins.sh` (without `--bump`) and fails the commit if any generated file would change — i.e., if you edited a canonical file but forgot to re-sync.
+- **`.githooks/pre-push`** runs `scripts/check_version.py origin/main` and stops the push if you changed shipped files without bumping the version. It only checks: it changes no files and doesn't fetch, so run `git fetch` first if `main` has moved.
+
+Install both once per clone:
 
 ```bash
 git config core.hooksPath .githooks
