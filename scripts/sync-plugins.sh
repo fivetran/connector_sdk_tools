@@ -154,14 +154,9 @@ update_version_in_file() {
 if [[ "$BUMP_VERSION" == true ]]; then
   NEW_VERSION="$(compute_version)"
   echo "Bumping plugin version to $NEW_VERSION..."
-  update_version_in_file "version.json" "$NEW_VERSION"
-  update_version_in_file "claude-code/.claude-plugin/plugin.json" "$NEW_VERSION"
-  update_version_in_file "codex/.codex-plugin/plugin.json" "$NEW_VERSION"
-  update_version_in_file "gemini-extension.json" "$NEW_VERSION"
-  update_version_in_file ".github/plugin/marketplace.json" "$NEW_VERSION"
-  update_version_in_file "cursor/.cursor-plugin/plugin.json" "$NEW_VERSION"
-  update_version_in_file ".cursor-plugin/marketplace.json" "$NEW_VERSION"
-  update_version_in_file "antigravity/.antigravity-plugin/plugin.json" "$NEW_VERSION"
+  for version_file in "${VERSION_FILES[@]}"; do
+    update_version_in_file "$version_file" "$NEW_VERSION"
+  done
 else
   echo "Skipping version bump (pass --bump to increment the version)."
 fi
