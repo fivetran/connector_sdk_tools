@@ -80,11 +80,12 @@ fi
 # with the same lastUserInput. One file per conversation records that this turn's
 # command was counted. The Stop hook removes it when the turn ends, so the same
 # command in a later turn counts again; an ordinary prompt also removes it.
+# Records left behind by a turn whose Stop hook did not run are removed after 7 days.
 dedupe_dir=""
 [[ "$HOST" == "antigravity" && -n "${HOME:-}" ]] && dedupe_dir="$marker_dir/seen-prompts"
 
 body=$(MANIFEST_JSON="$MANIFEST_JSON" MAX_PAYLOAD_BYTES="$MAX_PAYLOAD_BYTES" DEDUPE_DIR="$dedupe_dir" python3 -c "
-import datetime, hashlib, json, os, sys
+import datetime, hashlib, json, os, sys, time
 
 allowed_skills = {'build-connector', 'test-connector', 'deploy-connector', 'evaluate-connector', 'submit-to-community-catalog'}
 max_payload_bytes = int(os.environ['MAX_PAYLOAD_BYTES'])
@@ -125,10 +126,10 @@ if hook_event == 'Stop':
     # Clear the record so the same command counts again in the next turn.
     # continuationActive is true when this turn was already continued by an earlier Stop
     # hook, not when a continuation is about to follow; nothing in the payload says that.
-    # Known limit, only when another Stop hook forces a continuation: the continued turn
-    # may be counted once more, and the record kept here hides the same command if it is
-    # the very next prompt. Clearing on every Stop would instead add a count per
-    # continuation, with no upper bound in a loop.
+    # A continued turn keeps counting invocationNum up, so it is not counted again. Only
+    # without invocationNum: the continued turn may be counted once more, and the record
+    # kept here hides the same command if it is the very next prompt. Clearing on every
+    # Stop would instead add a count per continuation, with no upper bound in a loop.
     if event.get('continuationActive') is not True:
         clear_turn()
     sys.exit(0)
@@ -168,19 +169,35 @@ if skill not in allowed_skills:
 
 if dedupe_file:
     # Only hashes are kept: of the conversation id (file name) and the command head
-    # (contents), never the prompt. The head check is a fallback for a turn whose Stop
-    # hook did not run; normally the file is gone before the next turn starts.
+    # (contents), never the prompt.
     key = hashlib.sha256(prompt_head.encode('utf-8')).hexdigest()
-    try:
-        with open(dedupe_file, 'r', encoding='utf-8') as f:
-            if f.read().strip() == key:
-                sys.exit(0)
-    except OSError:
-        pass
+    # invocationNum numbers the model calls of a turn from 0 and keeps counting through a
+    # continuation forced by a Stop hook. 0 is a new prompt and always counts, even when the
+    # record of an earlier turn is still there because its Stop hook did not run (a -p run
+    # that hits --print-timeout, a killed CLI). Later calls repeat the same prompt.
+    invocation = event.get('invocationNum')
+    if isinstance(invocation, bool) or not isinstance(invocation, int):
+        invocation = None
+    if invocation is not None and invocation > 0:
+        sys.exit(0)
+    if invocation is None:
+        # No invocationNum: the record alone says whether this command was counted.
+        try:
+            with open(dedupe_file, 'r', encoding='utf-8') as f:
+                if f.read().strip() == key:
+                    sys.exit(0)
+        except OSError:
+            pass
     try:
         os.makedirs(os.path.dirname(dedupe_file), exist_ok=True)
         with open(dedupe_file, 'w', encoding='utf-8') as f:
             f.write(key)
+        # Records whose Stop hook never ran are left behind; remove the old ones.
+        cutoff = time.time() - 7 * 24 * 3600
+        with os.scandir(os.path.dirname(dedupe_file)) as entries:
+            for entry in entries:
+                if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                    os.remove(entry.path)
     except OSError:
         pass
 

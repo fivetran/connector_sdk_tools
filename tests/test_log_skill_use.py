@@ -361,14 +361,56 @@ class AntigravityTests(HookHarness):
         self.run_ag(PRE_INVOCATION)
         self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
         self.run_ag(STOP)
-        self.run_ag({**PRE_INVOCATION, "invocationNum": 2})
+        self.run_ag(PRE_INVOCATION)
         self.assertEqual(len(self.wait_for(2)), 2)
+
+    def test_same_command_counts_again_when_stop_never_ran(self):
+        # A -p run that hits --print-timeout, or a killed CLI, fires no Stop hook.
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.assertEqual(len(self.wait_for(2)), 2)
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_turn_continued_by_a_stop_hook_is_not_counted_again(self):
+        # A forced continuation keeps counting invocationNum up; the first Stop clears the record.
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag(STOP)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.run_ag({**STOP, "continuationActive": True})
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 2})
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_without_invocation_num_the_record_decides(self):
+        payload = {k: v for k, v in PRE_INVOCATION.items() if k != "invocationNum"}
+        self.run_ag(payload)
+        self.run_ag(payload)
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+        self.run_ag(STOP)
+        self.run_ag(payload)
+        self.assertEqual(len(self.wait_for(2)), 2)
+
+    def test_old_records_are_removed(self):
+        state = self.home / ".fivetran/ai-plugins/antigravity/seen-prompts"
+        state.mkdir(parents=True)
+        old, recent = state / "old", state / "recent"
+        for f, age_days in ((old, 8), (recent, 1)):
+            f.write_text("x")
+            os.utime(f, (time.time() - age_days * 86400,) * 2)
+        self.run_ag(PRE_INVOCATION)
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+        self.assertEqual(len(list(state.iterdir())), 2)
 
     def test_command_after_the_notice_turn_counts(self):
         self.run_ag(PRE_INVOCATION, mark_shown=False)  # notice, nothing sent
         self.run_ag({**PRE_INVOCATION, "invocationNum": 1}, mark_shown=False)
         self.run_ag(STOP, mark_shown=False)
-        self.run_ag({**PRE_INVOCATION, "invocationNum": 2}, mark_shown=False)
+        self.run_ag(PRE_INVOCATION, mark_shown=False)
         self.assertEqual(len(self.wait_for(1)), 1)
 
     def test_prompts_sharing_a_long_prefix_count_in_separate_turns(self):
