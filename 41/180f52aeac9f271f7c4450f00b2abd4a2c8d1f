@@ -1,0 +1,23 @@
+scripts/sync-plugins.sh
+  0df1785fdef0344d 503-504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.4",
+  "base_commit_sha": "41180f52aeac9f271f7c4450f00b2abd4a2c8d1f",
+  "prompts": {
+    "0df1785fdef0344d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9762913a-20cd-4b88-b9ec-df0568917989",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "anushka.parashar <anushka.parashar@fivetran.com>",
+      "messages": [],
+      "total_additions": 2,
+      "total_deletions": 0,
+      "accepted_lines": 2,
+      "overriden_lines": 0
+    }
+  }
+}
