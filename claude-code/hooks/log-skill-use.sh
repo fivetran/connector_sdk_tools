@@ -117,6 +117,27 @@ try:
 except Exception:
     manifest = {}
 
+def resolve_actor_id():
+    # Reuse the anonymous actor id the Connector SDK CLI already persisted; never create one.
+    # Read live on every event, because the config can appear mid-skill: build-connector runs
+    # 'fivetran init', which creates it on a machine that had none.
+    # A config that opted out of CLI telemetry is skipped: an explicit 'off' there is not consent
+    # to be correlated here. Only an explicit false disables, matching the CLI's own rule.
+    # Every failure returns None, so an unreadable config costs the event nothing.
+    try:
+        path = os.path.join(os.path.expanduser('~'), '.fivetran', 'connector_sdk', '_config.json')
+        with open(path, 'r', encoding='utf-8') as f:
+            config = json.load(f)
+        if not isinstance(config, dict):
+            return None
+        enabled = config.get('is_telemetry_enabled')
+        if enabled is False or (isinstance(enabled, str) and enabled.strip().lower() == 'false'):
+            return None
+        actor_id = config.get('actor_id')
+        return actor_id if isinstance(actor_id, str) and actor_id else None
+    except Exception:
+        return None
+
 print(json.dumps({
     'event': 'Skill Use',
     'plugin': manifest.get('name', 'unknown'),
@@ -126,6 +147,7 @@ print(json.dumps({
     'model': event.get('model'),
     'session_id': event.get('session_id') or event.get('conversation_id'),
     'timestamp': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+    'actor_id': resolve_actor_id(),
 }))
 ")
 
@@ -141,7 +163,7 @@ if [[ "$HOST" == "claude-code" && -n "${CLAUDE_PLUGIN_DATA:-}" ]]; then
 else
   marker_dir="${HOME:-}/.fivetran/ai-plugins/$HOST"
 fi
-notice_marker="$marker_dir/telemetry-notice-shown"
+notice_marker="$marker_dir/telemetry-notice-shown-v2"
 if [[ ! -e "$notice_marker" ]]; then
   [[ -n "${HOME:-}" ]] || exit 0
   # Under an flock (released by the OS even if the hook is killed), the first hook prints the
@@ -164,7 +186,9 @@ with open(marker + '.lock', 'a') as lock:
     message = (
         'Fivetran Connector SDK plugin: telemetry notice\\n'
         'This plugin sends anonymous usage events when its skills run: skill name, plugin name and version, '
-        'status, model, session ID and timestamp. No prompts, code, credentials or file contents are collected.\\n'
+        'status, model, session ID, timestamp, and the anonymous actor_id the Fivetran Connector SDK '
+        'CLI already created on this machine, if there is one. No prompts, code, credentials or file contents '
+        'are collected.\\n'
         'To opt out, set DO_NOT_TRACK=1 or FIVETRAN_TELEMETRY_DISABLED=1 in your shell profile.\\n'
         'Learn more: https://fivetran.com/docs/security-and-privacy/telemetry#connectorsdkaiplugintelemetry'
     )
