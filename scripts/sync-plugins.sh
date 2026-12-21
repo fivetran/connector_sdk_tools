@@ -500,6 +500,8 @@ copy_hooks "$GEMINI_DIR/hooks"
 copy_hooks "$CURSOR_DIR/hooks"
 copy_hooks "$ANTIGRAVITY_DIR/hooks"
 # Antigravity reads hooks.json from the plugin root (antigravity/hooks.json), not hooks/.
+# Its commands use relative paths on purpose: Antigravity runs plugin hooks with the plugin
+# root as the working directory, and its docs say not to use ${PLUGIN_ROOT} in hook commands.
 # Copilot CLI has no lifecycle hook system (no UserPromptSubmit/PostToolUse events);
 # it uses commands/ markdown files only, so hooks are not synced there.
 
