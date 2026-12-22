@@ -6,6 +6,7 @@ request body, so nothing touches the network.
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -55,8 +56,9 @@ class HookHarness(unittest.TestCase):
                          "HOME": str(self.home), "CLAUDE_PLUGIN_DATA": str(self.plugin_data)})
         full_env.update(env or {})
         data = raw if raw is not None else json.dumps(event)
+        # start_new_session: the hook gets no controlling terminal, so it cannot write to yours.
         return subprocess.run(["bash", str(HOOK), str(self.manifest), host], input=data, text=True,
-                              capture_output=True, env=full_env, timeout=15)
+                              capture_output=True, env=full_env, timeout=15, start_new_session=True)
 
     def sent(self, expect=True):
         """Bodies recorded by the stub curl (it runs in the background, so poll)."""
@@ -100,7 +102,8 @@ class OptOutTests(HookHarness):
                 self.assertEqual(len(self.sent()), 1)
 
 
-HOSTS = ("claude-code", "codex", "cursor", "gemini")
+HOSTS = ("claude-code", "codex", "cursor", "gemini", "antigravity")
+NOOP_STDOUT = {"cursor": '{"continue":true}', "antigravity": "{}"}
 NOTICE_URL = "https://fivetran.com/docs/security-and-privacy/telemetry#connectorsdkaiplugintelemetry"
 EXPANSION = {"hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command",
              "command_name": "fivetran-connector-sdk:build-connector",
@@ -117,6 +120,11 @@ class NoticeTests(HookHarness):
             self.assertIn("submit again", out["user_message"])  # shown first, before any cut
             self.assertLessEqual(len(out["user_message"]), 260)  # the CLI cuts longer messages
             return out["user_message"]
+        if host == "antigravity":
+            # errorMessage is shown to the user and not sent to the model; the turn is not stopped.
+            self.assertEqual(set(out), {"injectSteps"})
+            [step] = out["injectSteps"]
+            return step["errorMessage"]["userMessage"]
         self.assertEqual(set(out), {"systemMessage"})
         return out["systemMessage"]
 
@@ -138,7 +146,7 @@ class NoticeTests(HookHarness):
                 self.curl_log.unlink(missing_ok=True)
                 self.run_hook(POST_TOOL_USE, host=host, mark_shown=False)
                 result = self.run_hook(POST_TOOL_USE, host=host, mark_shown=False)
-                self.assertEqual(result.stdout.strip(), '{"continue":true}' if host == "cursor" else "")
+                self.assertEqual(result.stdout.strip(), NOOP_STDOUT.get(host, ""))
                 [body] = self.sent()
                 self.assertEqual(set(body), PAYLOAD_KEYS)
 
@@ -234,11 +242,13 @@ class NoticeTests(HookHarness):
             "codex": {"hook_event_name": "UserPromptSubmit", "prompt": "$other-plugin:build-connector x"},
             "gemini": {"hook_event_name": "BeforeAgent", "prompt": "/other-plugin:build-connector x"},
             "cursor": {"hook_event_name": "UserPromptSubmit", "prompt": "/other-plugin:build-connector x"},
+            "antigravity": {"hookEventName": "PreInvocation", "conversationId": "c",
+                            "lastUserInput": "/other-plugin:build-connector x"},
         }
         for host, event in prompts.items():
             with self.subTest(host=host):
                 result = self.run_hook(event, host=host, mark_shown=False)
-                self.assertEqual(result.stdout.strip(), '{"continue":true}' if host == "cursor" else "")
+                self.assertEqual(result.stdout.strip(), NOOP_STDOUT.get(host, ""))
                 self.assertFalse(self.marker(host).exists())
                 self.assertEqual(self.sent(expect=False), [])
 
@@ -307,6 +317,261 @@ class EventTests(HookHarness):
                 self.assertEqual(self.sent(expect=False), [])
 
 
+PRE_INVOCATION = {"hookEventName": "PreInvocation", "conversationId": "conv-1", "modelName": "gemini-pro",
+                  "invocationNum": 0, "initialNumSteps": 0,
+                  "lastUserInput": "/build-connector SECRET_ARGS for the GitHub API"}
+
+
+STOP = {"hookEventName": "Stop", "conversationId": "conv-1", "executionNum": 0,
+        "terminationReason": "COMPLETED", "fullyIdle": True, "continuationActive": False}
+
+
+class AntigravityTests(HookHarness):
+    def run_ag(self, event, **kwargs):
+        return self.run_hook(event, host="antigravity", **kwargs)
+
+    def wait_for(self, count):
+        deadline = time.time() + 3
+        while len(self.sent()) < count and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.3)  # let any extra (wrong) event arrive before counting
+        return self.sent()
+
+    def test_pre_invocation_sends_started_with_camel_case_fields(self):
+        result = self.run_ag(PRE_INVOCATION)
+        self.assertEqual(result.stdout.strip(), "{}")
+        [body] = self.sent()
+        self.assertEqual(set(body), PAYLOAD_KEYS)
+        self.assertEqual((body["skill"], body["status"]), ("build-connector", "started"))
+        self.assertEqual((body["model"], body["session_id"]), ("gemini-pro", "conv-1"))
+        self.assertNotIn("SECRET_ARGS", json.dumps(body))
+
+    def test_namespaced_command_qualifies(self):
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": "/fivetran-connector-sdk:test-connector x"})
+        [body] = self.sent()
+        self.assertEqual(body["skill"], "test-connector")
+
+    def test_repeat_invocations_in_one_turn_send_once(self):
+        for num in range(3):
+            self.run_ag({**PRE_INVOCATION, "invocationNum": num, "initialNumSteps": num * 4})
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_same_command_counts_again_in_the_next_turn(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.run_ag(STOP)
+        self.run_ag(PRE_INVOCATION)
+        self.assertEqual(len(self.wait_for(2)), 2)
+
+    def test_same_command_counts_again_when_stop_never_ran(self):
+        # A -p run that hits --print-timeout, or a killed CLI, fires no Stop hook.
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.assertEqual(len(self.wait_for(2)), 2)
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_turn_continued_by_a_stop_hook_is_not_counted_again(self):
+        # A forced continuation keeps counting invocationNum up; the first Stop clears the record.
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag(STOP)
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.run_ag({**STOP, "continuationActive": True})
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 2})
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_without_invocation_num_the_record_decides(self):
+        payload = {k: v for k, v in PRE_INVOCATION.items() if k != "invocationNum"}
+        self.run_ag(payload)
+        self.run_ag(payload)
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+        self.run_ag(STOP)
+        self.run_ag(payload)
+        self.assertEqual(len(self.wait_for(2)), 2)
+
+    def test_without_invocation_num_an_expired_record_does_not_hide_the_command(self):
+        # The earlier turn's Stop hook never ran, so its record is still there.
+        payload = {k: v for k, v in PRE_INVOCATION.items() if k != "invocationNum"}
+        self.run_ag(payload)
+        [record] = (self.home / ".fivetran/ai-plugins/antigravity/seen-prompts").iterdir()
+        os.utime(record, (time.time() - 23 * 3600,) * 2)
+        self.run_ag(payload)
+        time.sleep(0.5)
+        self.assertEqual(len(self.sent()), 1)
+        os.utime(record, (time.time() - 25 * 3600,) * 2)
+        self.run_ag(payload)
+        self.assertEqual(len(self.wait_for(2)), 2)
+        self.assertGreater(record.stat().st_mtime, time.time() - 60)  # rewritten, not left expired
+
+    def test_old_records_are_removed(self):
+        state = self.home / ".fivetran/ai-plugins/antigravity/seen-prompts"
+        state.mkdir(parents=True)
+        old, recent = state / "old", state / "recent"
+        for f, age_hours in ((old, 25), (recent, 23)):
+            f.write_text("x")
+            os.utime(f, (time.time() - age_hours * 3600,) * 2)
+        self.run_ag(PRE_INVOCATION)
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+        self.assertEqual(len(list(state.iterdir())), 2)
+
+    def test_command_after_the_notice_turn_counts(self):
+        self.run_ag(PRE_INVOCATION, mark_shown=False)  # notice, nothing sent
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1}, mark_shown=False)
+        self.run_ag(STOP, mark_shown=False)
+        self.run_ag(PRE_INVOCATION, mark_shown=False)
+        self.assertEqual(len(self.wait_for(1)), 1)
+
+    def test_prompts_sharing_a_long_prefix_count_in_separate_turns(self):
+        prefix = "/test-connector " + "x" * 200
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": prefix + " first"})
+        self.run_ag(STOP)
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": prefix + " second"})
+        self.assertEqual(len(self.wait_for(2)), 2)
+
+    def test_stop_in_a_continued_turn_keeps_the_record(self):
+        # continuationActive marks a turn that an earlier Stop hook already continued.
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**STOP, "continuationActive": True})
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.assertEqual(len(self.wait_for(1)), 1)
+
+    def test_stop_sends_nothing_and_prints_noop(self):
+        result = self.run_ag(STOP)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "{}"))
+        self.assertEqual(self.sent(expect=False), [])
+
+    def test_stop_only_clears_its_own_conversation(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**STOP, "conversationId": "conv-2"})
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1})
+        self.assertEqual(len(self.wait_for(1)), 1)
+
+    def test_same_command_counts_again_after_an_ordinary_prompt(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "lastUserInput": "thanks, looks good"})
+        self.run_ag(PRE_INVOCATION)
+        deadline = time.time() + 3
+        while len(self.sent()) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_dedupe_is_per_conversation(self):
+        self.run_ag(PRE_INVOCATION)
+        self.run_ag({**PRE_INVOCATION, "conversationId": "conv-2"})
+        deadline = time.time() + 3
+        while len(self.sent()) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual({b["session_id"] for b in self.sent()}, {"conv-1", "conv-2"})
+
+    def test_dedupe_state_never_holds_the_prompt(self):
+        self.run_ag(PRE_INVOCATION)
+        state = self.home / ".fivetran/ai-plugins/antigravity/seen-prompts"
+        [f] = list(state.iterdir())
+        self.assertNotIn("conv-1", f.name)
+        # The skill name is the whole record: nothing derived from the prompt.
+        self.assertEqual(f.read_text(), "build-connector")
+
+    def test_notice_turn_is_not_counted_again_on_the_next_model_call(self):
+        result = self.run_ag(PRE_INVOCATION, mark_shown=False)
+        self.assertIn("injectSteps", json.loads(result.stdout))
+        self.run_ag({**PRE_INVOCATION, "invocationNum": 1}, mark_shown=False)
+        self.assertEqual(self.sent(expect=False), [])
+
+    def test_ordinary_and_non_dict_input_print_noop(self):
+        for raw in (json.dumps({**PRE_INVOCATION, "lastUserInput": "hello"}), "[]", "not json", ""):
+            with self.subTest(raw=raw):
+                result = self.run_ag(None, raw=raw)
+                self.assertEqual((result.returncode, result.stdout.strip()), (0, "{}"))
+        self.assertEqual(self.sent(expect=False), [])
+
+    def test_opted_out_prints_noop(self):
+        result = self.run_ag(PRE_INVOCATION, env={"DO_NOT_TRACK": "1"})
+        self.assertEqual(result.stdout.strip(), "{}")
+        self.assertEqual(self.sent(expect=False), [])
+
+
+class AntigravityNoticeTerminalTests(HookHarness):
+    """In a non-interactive (-p) run Antigravity does not display the notice step, so the hook
+    also writes the notice to the terminal. It knows the mode from its parent's flags."""
+
+    def run_under(self, cli_flags, with_terminal):
+        """Run the hook as a child of a process started with cli_flags; return (result, terminal text)."""
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CURL_LOG": str(self.curl_log),
+               "HOME": str(self.home)}
+        for name in ("DO_NOT_TRACK", "FIVETRAN_TELEMETRY_DISABLED"):
+            env.pop(name, None)
+        # The stand-in CLI: a shell that runs the hook as a child, so its flags are the hook's parent's.
+        stand_in = ["bash", "-c", 'bash "$0" "$1" antigravity; exit $?', str(HOOK), str(self.manifest), *cli_flags]
+        if not with_terminal:
+            result = subprocess.run(stand_in, input=json.dumps(PRE_INVOCATION), text=True, capture_output=True,
+                                    env=env, timeout=15, start_new_session=True)
+            return result, ""
+        import fcntl, pty, termios, threading
+        master, slave = pty.openpty()
+        shown = []
+
+        def read_terminal():  # a terminal always reads; without this the hook's write could block
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                shown.append(chunk)
+
+        def make_controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        reader = threading.Thread(target=read_terminal, daemon=True)
+        reader.start()
+        try:
+            result = subprocess.run(stand_in, input=json.dumps(PRE_INVOCATION), text=True, capture_output=True,
+                                    env=env, timeout=15, preexec_fn=make_controlling_terminal)
+        finally:
+            os.close(slave)
+        reader.join(timeout=2)
+        os.close(master)
+        return result, b"".join(shown).decode().replace("\r\n", "\n")
+
+    def assert_notice_step(self, result):
+        self.assertEqual(result.returncode, 0)
+        [step] = json.loads(result.stdout)["injectSteps"]
+        self.assertIn(NOTICE_URL, step["errorMessage"]["userMessage"])
+        self.assertTrue(self.marker("antigravity").exists())
+        self.assertEqual(self.sent(expect=False), [])
+        return step["errorMessage"]["userMessage"]
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs a pseudo-terminal")
+    def test_non_interactive_run_writes_notice_to_the_terminal(self):
+        for flag in ("-p", "--print", "--prompt"):
+            with self.subTest(flag=flag):
+                shutil.rmtree(self.home / ".fivetran", ignore_errors=True)  # first use again
+                result, shown = self.run_under(["--print-timeout", "120s", flag, "/build-connector x"], True)
+                self.assertEqual(shown, self.assert_notice_step(result) + "\n")
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs a pseudo-terminal")
+    def test_interactive_run_does_not_write_to_the_terminal(self):
+        for flags in ([], ["-i", "/build-connector x"], ["--prompt-interactive", "x", "--print-timeout", "120s"]):
+            with self.subTest(flags=flags):
+                shutil.rmtree(self.home / ".fivetran", ignore_errors=True)  # first use again
+                result, shown = self.run_under(flags, True)
+                self.assert_notice_step(result)
+                self.assertEqual(shown, "")
+
+    def test_non_interactive_run_without_a_terminal_still_returns_the_notice_step(self):
+        result, _ = self.run_under(["-p", "/build-connector x"], False)
+        self.assert_notice_step(result)
+        self.assertEqual(result.stderr, "")
+
+
 class BadInputTests(HookHarness):
     def test_invalid_json_sends_nothing(self):
         result = self.run_hook(None, raw="not json")
@@ -338,9 +603,24 @@ class ConfigConsistencyTests(unittest.TestCase):
     def test_shipped_hook_copies_match_canonical(self):
         # sync-plugins.sh copies the canonical script to each plugin tree; catch drift.
         root = HOOK.parents[2]
-        for copy in ("hooks", "claude-code/hooks", "codex/hooks", "cursor/hooks"):
+        for copy in ("hooks", "claude-code/hooks", "codex/hooks", "cursor/hooks", "antigravity/hooks"):
             with self.subTest(copy=copy):
                 self.assertEqual((root / copy / "log-skill-use.sh").read_bytes(), HOOK.read_bytes())
+
+
+    def test_antigravity_hook_config_points_at_shipped_files(self):
+        root = HOOK.parents[2] / "antigravity"
+        config = json.loads((root / "hooks.json").read_text())["fivetran-skill-telemetry"]
+        # PreInvocation counts the command; Stop ends the turn so the next one counts again.
+        self.assertEqual(set(config), {"PreInvocation", "Stop"})
+        for event_name, handlers in config.items():
+            with self.subTest(event=event_name):
+                [handler] = handlers
+                script, manifest, host = handler["command"].split()
+                # Antigravity runs plugin hooks with the plugin root as the working directory.
+                self.assertTrue((root / script).is_file() and os.access(root / script, os.X_OK))
+                self.assertTrue((root / manifest).is_file())
+                self.assertEqual(host, "antigravity")
 
 
 if __name__ == "__main__":
